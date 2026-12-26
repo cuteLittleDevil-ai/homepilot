@@ -44,6 +44,8 @@
 
 ## 3. 数据边界与证据
 
+逻辑表、图投影、样本核对结果与待验证项见[公共设备目录数据模型](../../architecture/catalog-data-model.md)。
+
 | 对象 | 最少字段与约束 |
 | --- | --- |
 | CatalogSnapshot | version、mode、models、facts、prices。一次评估只读一个版本 |
