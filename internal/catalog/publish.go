@@ -1,0 +1,113 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Preview struct {
+	Parent                         int64
+	Devices, Capabilities, Waiting int
+	Token                          string
+	Changed, Conflict              bool
+}
+
+type reader interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// Only project complete, reviewed MIoT groups. An approved member alone
+// never creates a product, and pending siblings defer the whole group.
+const eligible = `with eligible as (
+ select batch_id from catalog.collection_items where item_kind in ('device','binding','capability')
+ group by batch_id having count(*) filter(where item_kind='device' and review_status='approved')=1
+ and count(*) filter(where item_kind='binding' and review_status='approved' and payload->>'Confirmed'='true')=1
+ and bool_or(item_kind='capability' and review_status='approved')
+ and not bool_or(review_status='pending')
+), facts as (
+ select i.* from catalog.collection_items i join eligible using(batch_id)
+ where review_status='approved' and item_kind in ('device','binding','capability')
+) `
+
+func Plan(ctx context.Context, db reader) (p Preview, err error) {
+	err = db.QueryRow(ctx, eligible+`, current_version as (select coalesce(max(release_id),0) id from catalog.catalog_versions where is_current),
+ previous as (select batch_id,item_key from catalog.evidence where release_id=(select id from current_version))
+ select (select id from current_version),
+ count(*) filter(where item_kind='device'),count(*) filter(where item_kind='capability'),
+ (select count(*) from catalog.collection_items where item_kind='device' and review_status='approved')-count(*) filter(where item_kind='device'),
+ encode(sha256(convert_to(coalesce(string_agg(to_jsonb(f)::text,'|' order by batch_id,item_key),'') || '/' || (select id from current_version),'UTF8')),'hex'),
+ exists(select batch_id,item_key from facts except select * from previous),
+ exists(select * from previous except select batch_id,item_key from facts)
+ or exists(select 1 from facts where item_kind='binding' group by lower(payload->>'Brand'),lower(payload->>'SKU') having count(*)>1)
+ or exists(select 1 from facts where item_kind='device' group by item_key having count(*)>1)
+ from facts f`).Scan(&p.Parent, &p.Devices, &p.Capabilities, &p.Waiting, &p.Token, &p.Changed, &p.Conflict)
+	return
+}
+
+var ErrPublish = errors.New("预览已变化、存在冲突或没有可发布的新增记录，请刷新后核对")
+
+func Publish(ctx context.Context, db *pgxpool.Pool, token, note string) (int64, error) {
+	if len(token) != 64 || strings.TrimSpace(note) == "" || len(note) > 900 {
+		return 0, ErrPublish
+	}
+	var id int64
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "lock table catalog.catalog_versions in share row exclusive mode"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "lock table catalog.collection_items in share mode"); err != nil {
+			return err
+		}
+		p, err := Plan(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if p.Token != token || !p.Changed || p.Conflict || p.Devices == 0 {
+			return ErrPublish
+		}
+		err = tx.QueryRow(ctx, `insert into catalog.catalog_versions(parent_id,note) values(nullif($1::bigint,0),$2) returning release_id`, p.Parent, note).Scan(&id)
+		if err != nil {
+			return err
+		}
+		for _, step := range []struct {
+			sql      string
+			expected int
+		}{
+			{eligible + `insert into catalog.evidence(release_id,evidence_id,batch_id,item_key,source_kind,url,locator,captured_at,usage_scope)
+   select $1,batch_id||'/'||item_key,batch_id,item_key,item_kind,source_url,item_key,captured_at,'CN' from facts`, 2*p.Devices + p.Capabilities},
+			{`insert into catalog.devices(release_id,variant_id,model_id,variant_code,brand,display_name,category,region,retail_model,evidence_id)
+   select $1,d.batch_id,d.payload->>'model',b.payload->>'SKU',b.payload->>'Brand',b.payload->>'Name',split_part(d.item_key,':',4),'CN',b.payload->>'SKU',e.evidence_id
+   from catalog.evidence e join catalog.collection_items b using(batch_id,item_key)
+   join catalog.collection_items d on d.batch_id=b.batch_id and d.item_kind='device'
+   where e.release_id=$1 and e.source_kind='binding' and b.item_key='cn/'||d.item_key`, p.Devices},
+			{`insert into catalog.device_identifiers(release_id,binding_id,variant_id,namespace,raw_value,normalized_value,spec_urn,evidence_id)
+   select $1,batch_id,batch_id,'miot',payload->>'model',lower(payload->>'model'),item_key,evidence_id
+   from catalog.evidence join catalog.collection_items using(batch_id,item_key) where release_id=$1 and source_kind='device'`, p.Devices},
+			{`insert into catalog.device_capabilities(release_id,spec_urn,siid,member_kind,iid,service_code,member_code,access,value_format,parameters,evidence_id)
+   select $1,i.spec_urn,(c.payload->>'siid')::int,c.payload->>'memberKind',(c.payload->>'iid')::int,
+   split_part(c.payload->>'service',':',4),split_part(c.payload->>'type',':',4),
+   array(select jsonb_array_elements_text(c.payload->'access')),c.payload->>'format',c.payload,e.evidence_id
+   from catalog.evidence e join catalog.collection_items c using(batch_id,item_key)
+   join catalog.device_identifiers i on i.release_id=e.release_id and i.variant_id=e.batch_id
+   where e.release_id=$1 and e.source_kind='capability' and c.payload->>'kind'='DECLARES'`, p.Capabilities},
+		} {
+			tag, err := tx.Exec(ctx, step.sql, id)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != int64(step.expected) {
+				return ErrPublish
+			}
+		}
+		if _, err = tx.Exec(ctx, "update catalog.catalog_versions set is_current=false where is_current"); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "update catalog.catalog_versions set is_current=true where release_id=$1", id)
+		return err
+	})
+	return id, err
+}

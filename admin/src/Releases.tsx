@@ -1,0 +1,43 @@
+import {Alert,App,Button,Input,Modal,Spin,Table,Tag} from 'antd'
+import {useState} from 'react'
+import {api,date,useData} from './api'
+
+type Plan={Parent:number,Devices:number,Capabilities:number,Waiting:number,Token:string,Changed:boolean,Conflict:boolean}
+type Version={release_id:number,parent_id:number|null,is_current:boolean,graph_status:string,published_at:string,devices:number,caps:number,note:string}
+const status:Record<string,string>={pending:'待同步',ready:'已同步',failed:'同步失败'}
+export function Releases({rev}:{rev:number}){
+ const [step,update]=useState(0),[note,setNote]=useState(''),[open,show]=useState(false),[busy,wait]=useState(false)
+ const {message}=App.useApp()
+ const {data:p,error}=useData<Plan>('preview',step+rev)
+ const versions=useData<Version[]>('releases',step+rev)
+ if(error||versions.error)return <Alert type="error" title={error||versions.error}/>
+ if(!p||!versions.data)return <Spin/>
+ async function publish(){
+  wait(true)
+  try{
+   const r=await api<{version:number}>('publish',{note,token:p!.Token})
+   message.success('已发布 V'+r.version)
+   show(false);setNote('');update(v=>v+1)
+  }catch(e){message.error((e as Error).message)}finally{wait(false)}
+ }
+ return <>
+ <section className="panel">
+ <h3>发布预览 <small>当前版本　{p.Parent?'V'+p.Parent:'未发布'}</small></h3>
+ <div className="toolbar"><b>完整快照</b><span>{p.Devices} 个商品</span><span>{p.Capabilities} 条能力</span><span>{p.Waiting} 个已审规格暂缓</span>
+ <Button style={{marginLeft:'auto'}} type="primary" disabled={p.Conflict||!p.Changed||!p.Devices} onClick={()=>show(true)}>发布新版本</Button></div>
+ <Alert type={p.Conflict?'warning':'info'} showIcon title={p.Conflict?'型号或映射存在冲突，或缺少已发布证据。请核对审核记录。':p.Changed?'只发布映射已确认、能力全部审完且至少通过一条能力的商品。':'暂无可发布的变更。商品映射通过后，还需审完该规格的全部能力并至少通过一条。'}/>
+ </section>
+ <section className="panel" style={{marginTop:20}}><h3>版本记录</h3>
+ <Table<Version> rowKey="release_id" dataSource={versions.data} scroll={{x:760}} columns={[
+ {title:'版本',render:(_,v)=><b>V{v.release_id} {v.is_current&&<Tag color="cyan">当前</Tag>}</b>},
+ {title:'发布说明',dataIndex:'note'},
+ {title:'商品 / 能力',render:(_,v)=>v.devices+' / '+v.caps},
+ {title:'发布时间',render:(_,v)=>date(v.published_at)},
+ {title:'图谱状态',render:(_,v)=><Tag color={v.graph_status==='ready'?'green':v.graph_status==='failed'?'red':'orange'}>{status[v.graph_status]}</Tag>}
+ ]}/>
+ </section>
+ <Modal title="确认发布目录" open={open} onCancel={()=>show(false)} onOk={publish} okText="确认发布" okButtonProps={{disabled:!note.trim()}} confirmLoading={busy}>
+ <p>新版本将成为当前目录，包含 {p.Devices} 个商品和 {p.Capabilities} 条能力。历史快照保留，图谱需单独同步。</p>
+ <Input.TextArea placeholder="填写发布说明" maxLength={250} value={note} onChange={e=>setNote(e.target.value)}/>
+ </Modal></>
+}
