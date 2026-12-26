@@ -1,4 +1,4 @@
-package main
+package miot
 
 import (
 	"cmp"
@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
-type device struct {
+type Device struct {
 	Model     string `json:"model"`
 	Type      string `json:"type"`
 	Version   int    `json:"version"`
@@ -16,13 +17,13 @@ type device struct {
 	Status    string `json:"status"`
 }
 
-func catalog(raw []byte) ([]device, error) {
-	var list struct{ Instances []device }
+func Catalog(raw []byte) ([]Device, error) {
+	var list struct{ Instances []Device }
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return nil, err
 	}
-	seen := map[string]device{}
-	var result []device
+	seen := map[string]Device{}
+	var result []Device
 	for _, d := range list.Instances {
 		if d.Status != "released" {
 			continue
@@ -42,7 +43,7 @@ func catalog(raw []byte) ([]device, error) {
 	if len(result) == 0 {
 		return nil, fmt.Errorf("no released devices")
 	}
-	slices.SortFunc(result, func(a, b device) int {
+	slices.SortFunc(result, func(a, b Device) int {
 		return cmp.Or(cmp.Compare(a.Model, b.Model), cmp.Compare(a.Version, b.Version), cmp.Compare(a.Type, b.Type))
 	})
 	return result, nil
@@ -57,28 +58,28 @@ func validType(urn, kind string) bool {
 	return ok && found && name != "" && id != "" && !strings.ContainsAny(urn, "?#&% \r\n\t")
 }
 
-type member struct {
+type Member struct {
 	IID         int      `json:"iid"`
 	Type        string   `json:"type"`
 	Description string   `json:"description,omitempty"`
 	Access      []string `json:"access,omitempty"`
 	Format      string   `json:"format,omitempty"`
 }
-type edge struct {
+type Edge struct {
 	Kind       string `json:"kind"`
 	SIID       int    `json:"siid"`
 	Service    string `json:"service"`
 	MemberKind string `json:"memberKind"`
-	member
+	Member
 }
 
-func parseSpec(raw []byte, urn string) ([]edge, error) {
+func ParseSpec(raw []byte, urn string) ([]Edge, error) {
 	var spec struct {
 		Type     string
 		Services []struct {
 			IID                         int
 			Type                        string
-			Properties, Events, Actions []member
+			Properties, Events, Actions []Member
 		}
 	}
 	if err := json.Unmarshal(raw, &spec); err != nil {
@@ -87,7 +88,7 @@ func parseSpec(raw []byte, urn string) ([]edge, error) {
 	if spec.Type != urn || len(spec.Services) == 0 {
 		return nil, fmt.Errorf("missing services or mismatched spec %q", spec.Type)
 	}
-	var edges []edge
+	var edges []Edge
 	services := map[int]bool{}
 	for _, s := range spec.Services {
 		if s.IID <= 0 || services[s.IID] || !validType(s.Type, "service") {
@@ -96,7 +97,7 @@ func parseSpec(raw []byte, urn string) ([]edge, error) {
 		services[s.IID] = true
 		for _, group := range []struct {
 			kind  string
-			items []member
+			items []Member
 		}{{"property", s.Properties}, {"event", s.Events}, {"action", s.Actions}} {
 			seen := map[int]bool{}
 			for _, m := range group.items {
@@ -104,9 +105,27 @@ func parseSpec(raw []byte, urn string) ([]edge, error) {
 					return nil, fmt.Errorf("invalid or repeated %s %d/%d", group.kind, s.IID, m.IID)
 				}
 				seen[m.IID] = true
-				edges = append(edges, edge{"DECLARES", s.IID, s.Type, group.kind, m})
+				edges = append(edges, Edge{"DECLARES", s.IID, s.Type, group.kind, m})
 			}
 		}
 	}
 	return edges, nil
+}
+
+type Source struct {
+	URL      string    `json:"url"`
+	Captured time.Time `json:"capturedAt"`
+	Hash     string    `json:"sha256"`
+}
+type Details struct {
+	Model  string `json:"model"`
+	Type   string `json:"type"`
+	Source Source `json:"source"`
+	Edges  []Edge `json:"edges"`
+}
+type Batch struct {
+	Review  string    `json:"reviewStatus"`
+	Index   Source    `json:"index"`
+	Devices []Device  `json:"devices"`
+	Details []Details `json:"details"`
 }

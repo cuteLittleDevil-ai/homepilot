@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/cuteLittleDevil-ai/homepilot/internal/miot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,12 +21,12 @@ var spec = `{"type":"` + urn + `","services":[` + service + `,` + strings.Replac
 
 func TestCatalog(t *testing.T) {
 	second := strings.ReplaceAll(strings.Replace(entry, "test:1", "test:2", 1), `"version":1`, `"version":2`)
-	ds, err := catalog([]byte(strings.Replace(indexData, entry, second, 1)))
+	ds, err := miot.Catalog([]byte(strings.Replace(indexData, entry, second, 1)))
 	if err != nil || len(ds) != 2 || ds[0].Version != 1 || ds[1].Version != 2 {
 		t.Fatalf("%+v %v", ds, err)
 	}
 	for _, bad := range []string{"{", "{}", strings.Replace(indexData, "test.switch", "another", 1), strings.Replace(indexData, urn, "invalid", 1)} {
-		if _, err := catalog([]byte(bad)); err == nil {
+		if _, err := miot.Catalog([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}
@@ -33,7 +34,7 @@ func TestCatalog(t *testing.T) {
 
 func TestInvalidSpec(t *testing.T) {
 	for _, bad := range []string{"{}", strings.Replace(spec, urn, "wrong", 1), strings.Replace(spec, `"iid":3`, `"iid":2`, 1), strings.Replace(spec, "property:on", "action:on", 1)} {
-		if _, err := parseSpec([]byte(bad), urn); err == nil {
+		if _, err := miot.ParseSpec([]byte(bad), urn); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}
@@ -74,7 +75,7 @@ func TestCollection(t *testing.T) {
 	if hits != 1 {
 		t.Fatal(hits)
 	}
-	var b batch
+	var b miot.Batch
 	before := read()
 	if err := json.Unmarshal(before, &b); err != nil {
 		t.Fatal(err)

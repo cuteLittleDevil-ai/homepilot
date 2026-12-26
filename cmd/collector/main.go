@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/cuteLittleDevil-ai/homepilot/internal/miot"
 	"io"
 	"net/http"
 	"os"
@@ -18,23 +19,6 @@ import (
 
 const base = "https://miot-spec.org/miot-spec-v2/"
 
-type source struct {
-	URL      string    `json:"url"`
-	Captured time.Time `json:"capturedAt"`
-	Hash     string    `json:"sha256"`
-}
-type details struct {
-	Model  string `json:"model"`
-	Type   string `json:"type"`
-	Source source `json:"source"`
-	Edges  []edge `json:"edges"`
-}
-type batch struct {
-	Review  string    `json:"reviewStatus"`
-	Index   source    `json:"index"`
-	Devices []device  `json:"devices"`
-	Details []details `json:"details"`
-}
 type collector struct {
 	dir, models string
 	offline     bool
@@ -142,7 +126,7 @@ func (c collector) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	devices, err := catalog(raw)
+	devices, err := miot.Catalog(raw)
 	if err != nil {
 		return fmt.Errorf("index: %w", err)
 	}
@@ -155,7 +139,7 @@ func (c collector) run(ctx context.Context) error {
 			return fmt.Errorf("unknown released model %q", model)
 		}
 	}
-	b := batch{Review: "pending", Devices: devices, Details: []details{}}
+	b := miot.Batch{Review: "pending", Devices: devices, Details: []miot.Details{}}
 	fetched, count := 0, 0
 	for _, d := range devices {
 		if !all && !wanted[d.Model] {
@@ -174,7 +158,7 @@ func (c collector) run(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", d.Type, err)
 		}
-		edges, err := parseSpec(data, d.Type)
+		edges, err := miot.ParseSpec(data, d.Type)
 		if err != nil {
 			return fmt.Errorf("%s: %w", d.Type, err)
 		}
@@ -188,7 +172,7 @@ func (c collector) run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		b.Details = append(b.Details, details{d.Model, d.Type, source{url, stat.ModTime().UTC(), digest(data)}, edges})
+		b.Details = append(b.Details, miot.Details{Model: d.Model, Type: d.Type, Source: miot.Source{URL: url, Captured: stat.ModTime().UTC(), Hash: digest(data)}, Edges: edges})
 		count += len(edges)
 	}
 	if err := ctx.Err(); err != nil {
@@ -203,7 +187,7 @@ func (c collector) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b.Index = source{base + "instances?status=all", info.ModTime().UTC(), digest(raw)}
+	b.Index = miot.Source{URL: base + "instances?status=all", Captured: info.ModTime().UTC(), Hash: digest(raw)}
 	output, err := json.Marshal(b)
 	if err != nil {
 		return err
