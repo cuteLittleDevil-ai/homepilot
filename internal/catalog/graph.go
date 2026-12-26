@@ -147,3 +147,34 @@ func project(ctx context.Context, id int64, models, edges, sources []map[string]
 	})
 	return err
 }
+
+// ReadGraph follows only version-matched declarations with a cited source.
+func ReadGraph(ctx context.Context, version int64, id string) (map[string]any, error) {
+	driver, err := graphDriver()
+	if err != nil {
+		return nil, err
+	}
+	defer driver.Close(ctx)
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "neo4j", AccessMode: neo4j.AccessModeRead})
+	defer session.Close(ctx)
+	return neo4j.ExecuteRead(ctx, session, func(tx neo4j.ManagedTransaction) (map[string]any, error) {
+		res, err := tx.Run(ctx, `MATCH (m:Model {version:$v,variantId:$id})-[:OF_BRAND {version:$v}]->(b:Brand {version:$v})
+  MATCH (m)-[r:DECLARES {version:$v}]->(a:Capability {version:$v})
+  MATCH (m)-[:CITES {version:$v}]->(e:Evidence {version:$v})
+  WHERE e.evidenceId=r.evidenceId
+  WITH m,b,r,a,e ORDER BY r.siid,r.iid,r.memberKind
+  RETURN m.modelId AS model,m.sku AS sku,b.brandId AS brand,r.specUrn AS spec,
+  collect({kind:r.memberKind,siid:r.siid,iid:r.iid,code:a.capabilityId,access:r.access,url:e.url,status:'published'}) AS members`, map[string]any{"v": version, "id": id})
+		if err != nil {
+			return nil, err
+		}
+		records, err := res.Collect(ctx)
+		if err != nil || len(records) == 0 {
+			return nil, err
+		}
+		if len(records) != 1 {
+			return nil, errors.New("ambiguous model")
+		}
+		return records[0].AsMap(), nil
+	})
+}

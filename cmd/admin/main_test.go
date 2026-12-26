@@ -27,3 +27,14 @@ func TestInvalidFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphRequiresVersion(t *testing.T) {
+	h := server{}.routes("127.0.0.1:8090")
+	for _, value := range []string{"", "-1", "bad"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:8090/api/graph?version="+value, nil))
+		if w.Code != 400 {
+			t.Fatal(value, w.Code)
+		}
+	}
+}
