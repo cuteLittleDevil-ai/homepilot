@@ -1,3 +1,4 @@
+import {Devices} from "./Devices"
 import {createRoot} from 'react-dom/client'
 import {useState,useEffect} from 'react'
 import {App,ConfigProvider,Button,Alert,Spin,Empty} from 'antd'
@@ -26,6 +27,7 @@ function Dashboard({rev}:{rev:number}){
 }
 const pages=[
  {id:'home',title:'工作台',icon:AppstoreOutlined,hint:'查看 MIoT 设备目录与审核进度',view:(rev:number)=><Dashboard rev={rev}/>},
+ {id:"devices",title:"设备目录",icon:DatabaseOutlined,hint:"按技术型号查看版本、能力与采集来源",view:(rev:number)=><Devices rev={rev}/>},
 ]
 function Shell(){
  const [hash,setHash]=useState(location.hash)
