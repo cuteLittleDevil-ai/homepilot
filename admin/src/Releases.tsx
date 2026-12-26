@@ -7,11 +7,19 @@ type Version={release_id:number,parent_id:number|null,is_current:boolean,graph_s
 const status:Record<string,string>={pending:'待同步',ready:'已同步',failed:'同步失败'}
 export function Releases({rev}:{rev:number}){
  const [step,update]=useState(0),[note,setNote]=useState(''),[open,show]=useState(false),[busy,wait]=useState(false)
+ const [syncing,sync]=useState(0)
  const {message}=App.useApp()
  const {data:p,error}=useData<Plan>('preview',step+rev)
  const versions=useData<Version[]>('releases',step+rev)
  if(error||versions.error)return <Alert type="error" title={error||versions.error}/>
  if(!p||!versions.data)return <Spin/>
+ async function project(version:number){
+  sync(version)
+  try{
+   const r=await api<{Declarations:number}>('sync',{version})
+   message.success('V'+version+' 已同步 '+r.Declarations+' 条声明')
+  }catch(e){message.error((e as Error).message)}finally{sync(0);update(v=>v+1)}
+ }
  async function publish(){
   wait(true)
   try{
@@ -33,7 +41,8 @@ export function Releases({rev}:{rev:number}){
  {title:'发布说明',dataIndex:'note'},
  {title:'商品 / 能力',render:(_,v)=>v.devices+' / '+v.caps},
  {title:'发布时间',render:(_,v)=>date(v.published_at)},
- {title:'图谱状态',render:(_,v)=><Tag color={v.graph_status==='ready'?'green':v.graph_status==='failed'?'red':'orange'}>{status[v.graph_status]}</Tag>}
+ {title:'图谱状态',render:(_,v)=><Tag color={v.graph_status==='ready'?'green':v.graph_status==='failed'?'red':'orange'}>{status[v.graph_status]}</Tag>},
+ {title:'操作',render:(_,v)=><Button disabled={!!syncing} loading={syncing===v.release_id} onClick={()=>project(v.release_id)}>{v.graph_status==='ready'?'重新同步':'同步图谱'}</Button>}
  ]}/>
  </section>
  <Modal title="确认发布目录" open={open} onCancel={()=>show(false)} onOk={publish} okText="确认发布" okButtonProps={{disabled:!note.trim()}} confirmLoading={busy}>

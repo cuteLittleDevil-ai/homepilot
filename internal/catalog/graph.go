@@ -1,0 +1,149 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j/config"
+)
+
+var ErrVersion = errors.New("当前没有匹配的已发布版本")
+
+type GraphCounts struct{ Models, Brands, Capabilities, Evidence, Declarations int64 }
+
+func graphDriver() (neo4j.Driver, error) {
+	raw, err := os.ReadFile(".secrets/neo4j_auth")
+	if err != nil {
+		return nil, err
+	}
+	user, password, ok := strings.Cut(strings.TrimSpace(string(raw)), "/")
+	if !ok || user != "neo4j" || password == "" {
+		return nil, errors.New("invalid Neo4j credentials file")
+	}
+	port := "17687"
+	if os.Getenv("HOMEPILOT_ISOLATED") == "1" {
+		port = "27687"
+	}
+	return neo4j.NewDriver("bolt://127.0.0.1:"+port, neo4j.BasicAuth(user, password, ""), func(c *config.Config) {
+		c.MaxTransactionRetryTime = 3 * time.Second
+		c.SocketConnectTimeout = 5 * time.Second
+	})
+}
+
+// The row lock serializes retries per version. Neo4j commits first; a failed
+// status update is safe to retry because every projected identity is stable.
+func Sync(ctx context.Context, db *pgxpool.Pool, version int64) (GraphCounts, error) {
+	var result GraphCounts
+	var graphErr error
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		var id int64
+		err := tx.QueryRow(ctx, "select release_id from catalog.catalog_versions where release_id=$1 for update", version).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrVersion
+		}
+		if err != nil {
+			return err
+		}
+		var models, edges, sources []map[string]any
+		err = tx.QueryRow(ctx, `select
+   (select json_agg(t) from (select variant_id id,model_id model,display_name name,brand,retail_model sku,evidence_id evidence
+    from catalog.devices where release_id=$1)t),
+   (select json_agg(t) from (select i.variant_id id,c.spec_urn spec,siid::text,member_kind kind,iid::text,
+    service_code||'.'||member_kind||'.'||member_code code,access,c.evidence_id evidence
+    from catalog.device_capabilities c join catalog.device_identifiers i using(release_id,spec_urn)
+    where c.release_id=$1 and i.namespace='miot')t),
+   (select json_agg(t) from (select batch_id id,evidence_id evidence,url,source_kind kind,locator from catalog.evidence where release_id=$1)t),
+   (select count(*) from catalog.devices where release_id=$1),
+   (select count(distinct brand) from catalog.devices where release_id=$1),
+   (select count(distinct (service_code,member_kind,member_code)) from catalog.device_capabilities where release_id=$1),
+   (select count(*) from catalog.evidence where release_id=$1),
+   (select count(*) from catalog.device_capabilities where release_id=$1)`, id).Scan(&models, &edges, &sources, &result.Models, &result.Brands, &result.Capabilities, &result.Evidence, &result.Declarations)
+		if err != nil {
+			return err
+		}
+		graphErr = project(ctx, id, models, edges, sources, result)
+		status := "ready"
+		if graphErr != nil {
+			status = "failed"
+		}
+		_, err = tx.Exec(ctx, "update catalog.catalog_versions set graph_status=$2 where release_id=$1", id, status)
+		return err
+	})
+	if err != nil {
+		return result, err
+	}
+	return result, graphErr
+}
+
+func project(ctx context.Context, id int64, models, edges, sources []map[string]any, expected GraphCounts) error {
+	if len(models) == 0 || len(edges) == 0 || len(sources) != 2*len(models)+len(edges) {
+		return errors.New("incomplete MIoT projection")
+	}
+	driver, err := graphDriver()
+	if err != nil {
+		return err
+	}
+	defer driver.Close(ctx)
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "neo4j"})
+	defer session.Close(ctx)
+	_, err = neo4j.ExecuteWrite(ctx, session, func(tx neo4j.ManagedTransaction) (bool, error) {
+		for _, q := range []struct {
+			query string
+			rows  []map[string]any
+		}{
+			{`UNWIND $rows AS x
+    MERGE (m:Model {version:$v,variantId:x.id})
+    SET m.modelId=x.model,m.name=x.name,m.sku=x.sku
+    MERGE (b:Brand {version:$v,brandId:x.brand})
+    MERGE (m)-[r:OF_BRAND {version:$v}]->(b)
+    SET r.evidenceId=x.evidence RETURN count(r)`, models},
+			{`UNWIND $rows AS x MATCH (m:Model {version:$v,variantId:x.id})
+    MERGE (e:Evidence {version:$v,evidenceId:x.evidence})
+    SET e.url=x.url,e.kind=x.kind,e.locator=x.locator
+    MERGE (m)-[r:CITES {version:$v,factId:x.evidence}]->(e) RETURN count(r)`, sources},
+			{`UNWIND $rows AS x MATCH (m:Model {version:$v,variantId:x.id})
+    MATCH (m)-[:CITES]->(:Evidence {version:$v,evidenceId:x.evidence})
+    MERGE (c:Capability {version:$v,capabilityId:x.code})
+    MERGE (m)-[r:DECLARES {version:$v,specUrn:x.spec,siid:toInteger(x.siid),memberKind:x.kind,iid:toInteger(x.iid)}]->(c)
+    SET r.access=x.access,r.evidenceId=x.evidence RETURN count(r)`, edges},
+		} {
+			res, err := tx.Run(ctx, q.query, map[string]any{"v": id, "rows": q.rows})
+			if err != nil {
+				return false, err
+			}
+			record, err := res.Single(ctx)
+			if err != nil {
+				return false, err
+			}
+			if record.Values[0] != int64(len(q.rows)) {
+				return false, errors.New("missing or duplicate graph reference")
+			}
+		}
+		res, err := tx.Run(ctx, `RETURN
+    COUNT {(:Model {version:$v})}, COUNT {(:Brand {version:$v})}, COUNT {(:Capability {version:$v})},
+    COUNT {(:Evidence {version:$v})}, COUNT {(:Model {version:$v})-[:DECLARES {version:$v}]->(:Capability {version:$v})},
+    COUNT {(:Model {version:$v})-[:CITES {version:$v}]->(:Evidence {version:$v})},
+    COUNT {(:Model {version:$v})-[:OF_BRAND {version:$v}]->(:Brand {version:$v})}`, map[string]any{"v": id})
+		if err != nil {
+			return false, err
+		}
+		r, err := res.Single(ctx)
+		if err != nil {
+			return false, err
+		}
+		for i, n := range []int64{expected.Models, expected.Brands, expected.Capabilities, expected.Evidence, expected.Declarations, expected.Evidence, expected.Models} {
+			if r.Values[i] != n {
+				return false, fmt.Errorf("graph count mismatch at %d", i)
+			}
+		}
+		return true, nil
+	})
+	return err
+}

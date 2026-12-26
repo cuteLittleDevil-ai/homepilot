@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/gin-gonic/gin v1.13.0
 	github.com/jackc/pgx/v5 v5.14.0
+	github.com/neo4j/neo4j-go-driver/v6 v6.4.0
 )
 
 require (
