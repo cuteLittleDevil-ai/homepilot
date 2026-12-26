@@ -25,7 +25,7 @@ docker compose ps
 
 ## 采集 MIoT 设备目录
 
-使用 Go 1.25 或更高版本，无需启动数据库或配置模型服务。默认从 [MIoT 目录](https://miot-spec.org/miot-spec-v2/instances?status=all) 提取全部 released 记录，按技术型号和完整规格 URN 区分版本。技术型号不能直接当作国行商品型号。
+使用 Go 1.26 或更高版本，无需启动数据库或配置模型服务。默认从 [MIoT 目录](https://miot-spec.org/miot-spec-v2/instances?status=all) 提取全部 released 记录，按技术型号和完整规格 URN 区分版本。技术型号不能直接当作国行商品型号。
 
 ```sh
 # 只更新全量目录
@@ -50,3 +50,15 @@ go test ./cmd/collector
 ## 导入待审核区
 
 运行 `go run ./cmd/importer` 将默认快照导入本地 PostgreSQL。可指定 `-dir .collector/example`。请保留同目录的 raw 文件，导入器会复核来源、哈希、目录和能力声明。每个规格及其原始详情组成一个内容批次，规格和能力分别审核。单条 SQL 原子写入，重复导入保留已有审核结果。此命令不会发布版本或写图。
+
+## 本地管理后台
+
+需要 Go 1.26+、Node.js 22.12+ 和运行中的本地 PostgreSQL。在仓库根目录执行
+
+```sh
+npm --prefix admin ci
+npm --prefix admin run build
+go run ./cmd/admin
+```
+
+打开 [工作台](http://127.0.0.1:8090/)。服务仅供个人本机使用，无登录系统，请勿通过代理暴露到公网。前端修改后重新构建。Go 服务从项目私有文件读取数据库密码，不发送给浏览器。

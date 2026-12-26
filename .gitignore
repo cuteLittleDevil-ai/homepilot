@@ -39,3 +39,6 @@ go.work.sum
 
 # Local MIoT collection snapshots and source cache
 /.collector/
+
+/admin/node_modules/
+/admin/dist/

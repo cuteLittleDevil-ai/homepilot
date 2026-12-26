@@ -1,0 +1,95 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type server struct{ db *pgxpool.Pool }
+
+func main() {
+	port := flag.Int("port", 8090, "loopback port")
+	flag.Parse()
+	addr := fmt.Sprintf("127.0.0.1:%d", *port)
+	db, err := catalog.Open(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := os.Stat("admin/dist/index.html"); err != nil {
+		log.Fatal("build frontend: npm --prefix admin run build")
+	}
+	gin.SetMode(gin.ReleaseMode)
+	s := server{db}
+	h := &http.Server{Addr: addr, Handler: s.routes(addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	log.Printf("HomePilot http://%s", addr)
+	log.Fatal(h.ListenAndServe())
+}
+
+func (s server) routes(addr string) http.Handler {
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		req := c.Request
+		origin := req.Header.Get("Origin")
+		if req.Host != addr || (origin != "" && origin != "http://"+addr) || (req.Method == "POST" && (c.ContentType() != "application/json" || req.Header.Get("X-HomePilot") != "admin")) {
+			c.AbortWithStatus(403)
+			return
+		}
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Cache-Control", "no-store")
+		req.Body = http.MaxBytesReader(c.Writer, req.Body, 256<<10)
+		ctx, cancel := context.WithTimeout(req.Context(), 60*time.Second)
+		defer cancel()
+		c.Request = req.WithContext(ctx)
+		c.Next()
+	})
+	r.GET("/", func(c *gin.Context) { c.File("admin/dist/index.html") })
+	r.Static("/assets", "admin/dist/assets")
+	r.GET("/api/overview", s.overview)
+	return r
+}
+
+func fail(c *gin.Context, err error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(404, gin.H{"error": "记录不存在"})
+		return
+	}
+	log.Printf("%s failed (%T)", c.FullPath(), err)
+	c.JSON(500, gin.H{"error": "操作失败，请检查数据库连接和数据完整性"})
+}
+
+func (s server) query(c *gin.Context, sql string, args ...any) {
+	var data json.RawMessage
+	if err := s.db.QueryRow(c.Request.Context(), sql, args...).Scan(&data); err != nil {
+		fail(c, err)
+		return
+	}
+	c.Data(200, "application/json", data)
+}
+
+func (s server) overview(c *gin.Context) {
+	s.query(c, `SELECT json_build_object(
+ 'models',count(distinct payload->>'model') filter(where item_kind='device'),
+ 'devices',count(*) filter(where item_kind='device'),
+ 'caps',count(*) filter(where item_kind='capability'),
+ 'pending',count(*) filter(where review_status='pending'),
+ 'approved',count(*) filter(where review_status='approved'),
+ 'rejected',count(*) filter(where review_status='rejected'),
+ 'total',count(*),'captured',max(captured_at),
+ 'classes',(select json_agg(t) from (select split_part(item_key,':',4) as name,count(*) as n
+ from catalog.collection_items where item_kind='device' group by 1 order by 2 desc,1 limit 7)t),
+ 'current',(select release_id from catalog.catalog_versions where is_current))
+ from catalog.collection_items where item_kind in ('device','capability')`)
+}
