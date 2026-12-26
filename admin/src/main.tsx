@@ -28,6 +28,7 @@ function Dashboard({rev}:{rev:number}){
 const pages=[
  {id:'home',title:'工作台',icon:AppstoreOutlined,hint:'查看 MIoT 设备目录与审核进度',view:(rev:number)=><Dashboard rev={rev}/>},
  {id:"devices",title:"设备目录",icon:DatabaseOutlined,hint:"按技术型号查看版本、能力与采集来源",view:(rev:number)=><Devices rev={rev}/>},
+ {id:"review",title:"审核中心",icon:AuditOutlined,hint:"审核结果在版本发布后生效。仅确认已核实的事实。",view:(rev:number)=><Devices key={rev} rev={rev} review/>},
 ]
 function Shell(){
  const [hash,setHash]=useState(location.hash)

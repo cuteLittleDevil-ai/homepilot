@@ -58,6 +58,7 @@ func (s server) routes(addr string) http.Handler {
 	r.GET("/", func(c *gin.Context) { c.File("admin/dist/index.html") })
 	r.Static("/assets", "admin/dist/assets")
 	r.GET("/api/overview", s.overview)
+	r.POST("/api/review", s.review)
 	r.GET("/api/items", s.items)
 	r.GET("/api/detail/:batch", s.detail)
 	return r

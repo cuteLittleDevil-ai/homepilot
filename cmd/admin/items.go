@@ -33,7 +33,7 @@ func (s server) items(c *gin.Context) {
 }
 
 func (s server) detail(c *gin.Context) {
-	s.query(c, `select json_build_object('device',d,'members',coalesce((
+	s.query(c, `select json_build_object('device',d,'binding',(select payload from catalog.collection_items where batch_id=d.batch_id and item_kind='binding'),'members',coalesce((
  select json_agg(i order by (payload->>'siid')::int,payload->>'memberKind',(payload->>'iid')::int)
  from catalog.collection_items i where batch_id=d.batch_id and item_kind='capability'),'[]'),
  'history',coalesce((select json_agg(json_build_object('captured',p.captured_at,'status',p.review_status,'batch',p.batch_id,'payload',p.payload) order by p.captured_at desc)
