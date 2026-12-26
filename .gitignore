@@ -36,3 +36,6 @@ go.work.sum
 
 # Temporary project files
 .tmp/
+
+# Local MIoT collection snapshots and source cache
+/.collector/

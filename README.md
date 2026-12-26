@@ -22,3 +22,27 @@ docker compose ps
 脚本首次运行在私有目录 `.secrets/` 生成两个独立密码，再次运行保留原文件。PostgreSQL 使用 `postgres_password` 文件内容，Neo4j 使用 `neo4j_auth` 文件中 `neo4j/` 后的部分。请在本机安全查看，勿提交、分享或打印到日志。
 
 执行 `docker compose down` 可停止服务并保留两个独立命名卷。再次启动执行 `docker compose up -d --wait`。保留密码文件并妥善备份，重新生成文件不会重置已有数据库的密码。不要使用 `down -v`，该选项会删除数据卷。
+
+## 采集 MIoT 设备目录
+
+使用 Go 1.24 或更高版本，无需启动数据库或配置模型服务。默认从 [MIoT 目录](https://miot-spec.org/miot-spec-v2/instances?status=all) 提取全部 released 记录，按技术型号和完整规格 URN 区分版本。技术型号不能直接当作国行商品型号。
+
+```sh
+# 只更新全量目录
+go run ./cmd/collector -out .collector/index
+
+# 更新全量目录，并采集指定型号的所有已发布规格
+go run ./cmd/collector -out .collector/example -models xiaomi.switch.pro3,xiaomi.motion.pir1
+
+# 用同一目录的缓存离线重放
+go run ./cmd/collector -out .collector/example -offline -models xiaomi.switch.pro3,xiaomi.motion.pir1
+
+# 运行采集器测试
+go test ./cmd/collector
+```
+
+默认输出目录为 `.collector/miot`。每次成功运行会替换该目录的 `snapshot.json`，其中 `devices` 是全量已发布目录，`details` 仅包含本次选中的型号。请为不同任务使用不同的 `-out`，不要并发写同一目录。指定 `-models '*'` 会逐条请求全部已发布规格，首次运行可能需要数小时。
+
+原始目录和规格保存在 `raw/`。联网时重新获取目录，规格按完整 URN 与上游时间戳复用。单进程每秒最多发起一次请求，网络错误和 5xx 最多尝试 3 次。遇到限流、无效规格或缺失缓存时退出并保留上一份快照，已缓存的有效规格可供下次继续使用。采集时间取自本地原始文件的修改时间，复制缓存时请保留时间戳。
+
+快照标记为 `pending`，包含来源、时间和 SHA-256。每条 `DECLARES` 关系由规格、服务实例、成员类型和成员编号定位，记录属性、事件或动作。它不能证明网关配对或米家自动化可用。采集结果仅供本地核对，不写入 PostgreSQL 或 Neo4j。
