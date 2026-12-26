@@ -1,0 +1,334 @@
+{
+  "version": "cn-hallway-20261226-01",
+  "capturedAt": "2026-12-26T17:21+08:00",
+  "reviewStatus": "pending",
+  "usage": "仅限本地资料核对与测试，未核实再分发许可。型号来自中国大陆官网参数页。null 表示未核实。",
+  "currency": "CNY",
+  "notes": [
+    "RTCGO15LM 按官网原文保留字母 O，待与铭牌复核。",
+    "协议仅记录参数页列出的连接方式，不表示具体型号之间兼容。"
+  ],
+  "models": [
+    {
+      "brand": "米家",
+      "modelId": "DGNWG02LM",
+      "name": "多功能网关",
+      "variant": null,
+      "region": "CN",
+      "category": "gateway",
+      "protocols": [
+        "Wi-Fi 2.4GHz",
+        "Zigbee"
+      ],
+      "power": "AC 100-240V",
+      "installation": "室内，海拔低于 2000 m",
+      "specs": {},
+      "priceFen": null,
+      "source": "https://www.mi.com/wangguan/specs"
+    },
+    {
+      "brand": "米家",
+      "modelId": "MJYD01YL",
+      "name": "感应夜灯",
+      "variant": null,
+      "region": "CN",
+      "category": "light",
+      "protocols": null,
+      "power": "3×AA",
+      "installation": "室内，不防水",
+      "specs": {
+        "sensors": [
+          "PIR",
+          "light"
+        ],
+        "brightnessLm": [
+          0.7,
+          3.8
+        ]
+      },
+      "priceFen": null,
+      "source": "https://www.mi.com/nightlight/specs"
+    },
+    {
+      "brand": "米家",
+      "modelId": "MJYD02YL",
+      "name": "夜灯 2",
+      "variant": null,
+      "region": "CN",
+      "category": "light",
+      "protocols": null,
+      "power": "3×AA",
+      "installation": null,
+      "specs": {
+        "sensors": [
+          "PIR",
+          "light"
+        ],
+        "brightnessLm": [
+          3,
+          25
+        ]
+      },
+      "priceFen": null,
+      "source": "https://www.mi.com/mj-nightlight2/specs"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "ZHWG12LM",
+      "name": "网关 M2",
+      "variant": null,
+      "region": "CN",
+      "category": "gateway",
+      "protocols": [
+        "Wi-Fi 2.4GHz",
+        "Zigbee 3.0",
+        "BLE 5.0"
+      ],
+      "power": "5V 1A",
+      "installation": null,
+      "specs": {},
+      "priceFen": null,
+      "source": "https://www.aqara.cn/cn/Hub-M2_spec"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "ZHWG19LM",
+      "name": "网关 M2",
+      "variant": "PoE",
+      "region": "CN",
+      "category": "gateway",
+      "protocols": [
+        "Wi-Fi 2.4GHz",
+        "Zigbee",
+        "Bluetooth 5.0"
+      ],
+      "power": "5V 1A / PoE 48V 0.25A",
+      "installation": null,
+      "specs": {},
+      "priceFen": null,
+      "source": "https://www.aqara.cn/cn/Hub-M2-POE_spec"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "ZHWG16LM",
+      "name": "网关 E1",
+      "variant": "青春版",
+      "region": "CN",
+      "category": "gateway",
+      "protocols": [
+        "Wi-Fi 2.4GHz",
+        "Zigbee 3.0"
+      ],
+      "power": "5V 0.5A",
+      "installation": null,
+      "specs": {},
+      "priceFen": null,
+      "source": "https://www.aqara.cn/Hub-E1_spec"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "RTCGQ14LM",
+      "name": "人体传感器 P1",
+      "variant": null,
+      "region": "CN",
+      "category": "sensor",
+      "protocols": [
+        "Zigbee 3.0"
+      ],
+      "power": "CR2450",
+      "installation": null,
+      "specs": {},
+      "priceFen": null,
+      "source": "https://aqara.cn/cn/Motion-Sensor-P1_spec"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "RTCGO15LM",
+      "name": "人体传感器 E1",
+      "variant": null,
+      "region": "CN",
+      "category": "sensor",
+      "protocols": [
+        "Zigbee 3.0"
+      ],
+      "power": "CR2450",
+      "installation": null,
+      "specs": {
+        "maxDistanceM": 7,
+        "angleDeg": 170
+      },
+      "priceFen": null,
+      "source": "https://www.aqara.cn/Motion-Sensor-E1_spec.html"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "RTCGQ13LM",
+      "name": "高精度人体传感器",
+      "variant": null,
+      "region": "CN",
+      "category": "sensor",
+      "protocols": [
+        "Zigbee 3.0"
+      ],
+      "power": "CR2450",
+      "installation": null,
+      "specs": {
+        "distanceM": 5
+      },
+      "priceFen": null,
+      "source": "https://www.aqara.cn/cn/high-precision-motion-sensor_spec"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "RTCZCGQ11LM",
+      "name": "人体存在传感器 FP1",
+      "variant": null,
+      "region": "CN",
+      "category": "sensor",
+      "protocols": [
+        "Zigbee 3.0"
+      ],
+      "power": "5V 1A",
+      "installation": null,
+      "specs": {},
+      "priceFen": null,
+      "source": "https://www.aqara.cn/cn/Aqara-Presence-Detector-FP1_spec"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "RTCZCGQ12LM",
+      "name": "场景传感器 FP2",
+      "variant": null,
+      "region": "CN",
+      "category": "sensor",
+      "protocols": [
+        "Wi-Fi 2.4GHz",
+        "Bluetooth 4.2"
+      ],
+      "power": "5V 1A",
+      "installation": null,
+      "specs": {},
+      "priceFen": null,
+      "source": "https://www.aqara.cn/cn/Aqara_Presence_Detector_FP2_spec"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "LGYCDD02LM",
+      "name": "流光溢彩灯带 T2",
+      "variant": "3m",
+      "region": "CN",
+      "category": "light",
+      "protocols": [
+        "Zigbee",
+        "Thread",
+        "BLE"
+      ],
+      "power": "AC 220-240V",
+      "installation": null,
+      "specs": {
+        "powerW": 24,
+        "lengthMm": 3000
+      },
+      "priceFen": null,
+      "source": "https://www.aqara.cn/LED-Strip-T2_spec"
+    },
+    {
+      "brand": "Aqara",
+      "modelId": "LGYCDD03LM",
+      "name": "流光溢彩灯带 T2",
+      "variant": "5m",
+      "region": "CN",
+      "category": "light",
+      "protocols": [
+        "Zigbee",
+        "Thread",
+        "BLE"
+      ],
+      "power": "AC 220-240V",
+      "installation": null,
+      "specs": {
+        "powerW": 24,
+        "lengthMm": 5000
+      },
+      "priceFen": null,
+      "source": "https://www.aqara.cn/LED-Strip-T2_spec"
+    }
+  ],
+  "facts": [
+    {
+      "factId": "MI01",
+      "modelId": "MJYD02YL",
+      "platform": "standalone",
+      "capability": "dark_motion_self_light",
+      "value": true,
+      "section": "内置双传感器",
+      "source": "https://www.mi.com/mj-nightlight2"
+    },
+    {
+      "factId": "MI02",
+      "modelId": "MJYD02YL",
+      "platform": "standalone",
+      "capability": "no_motion_off_seconds",
+      "value": 15,
+      "section": "内置双传感器",
+      "source": "https://www.mi.com/mj-nightlight2"
+    },
+    {
+      "factId": "AQ01",
+      "modelId": "RTCGQ14LM",
+      "platform": null,
+      "capability": "detect_motion",
+      "value": true,
+      "section": "探测原理及安装位置",
+      "source": "https://www.aqara.cn/Motion-Sensor-P1_install_faq"
+    },
+    {
+      "factId": "AQ02",
+      "modelId": "ZHWG12LM",
+      "platform": null,
+      "capability": "zigbee_hub",
+      "value": true,
+      "section": "网关 M2 能干什么",
+      "source": "https://aqara.cn/cn/Hub-M2_support"
+    }
+  ],
+  "checks": [
+    {
+      "models": [
+        "MJYD02YL"
+      ],
+      "goal": "暗光有人经过时本灯亮起",
+      "requires": [
+        "dark_motion_self_light"
+      ],
+      "expected": "documented"
+    },
+    {
+      "models": [
+        "MJYD01YL"
+      ],
+      "goal": "不继承另一代产品的触发条件",
+      "requires": [
+        "dark_motion_self_light"
+      ],
+      "expected": "unknown"
+    },
+    {
+      "models": [
+        "RTCGQ14LM",
+        "ZHWG12LM",
+        "LGYCDD02LM"
+      ],
+      "goal": "Aqara Home 走廊夜间联动",
+      "requires": [
+        "detect_motion",
+        "zigbee_hub",
+        "pair_p1_m2",
+        "motion_event_on_aqara_home",
+        "night_condition_on_aqara_home",
+        "turn_on_strip_3m_on_aqara_home"
+      ],
+      "expected": "unknown"
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "base": "cn-pilot.json",
+  "baseVersion": "cn-hallway-20261226-01",
+  "capturedAt": "2026-12-26T18:49+08:00",
+  "reviewStatus": "pending",
+  "region": "CN",
+  "models": ["DGNWG02LM", "MJYD01YL", "MJYD02YL"],
+  "facts": [
+    {
+      "factId": "MI03",
+      "modelId": "DGNWG02LM",
+      "capability": "compatible_motion_sensor_triggers_builtin_light",
+      "value": true,
+      "section": "小夜灯",
+      "source": "https://www.mi.com/wangguan",
+      "scope": "仅限网关自带夜灯，未指定人体传感器型号。"
+    },
+    {
+      "factId": "MI04",
+      "modelId": "DGNWG02LM",
+      "capability": "ambient_light_detection",
+      "value": true,
+      "section": "光线感应器",
+      "source": "https://www.mi.com/wangguan",
+      "scope": "可感知光线，未确认按指定时段执行自动化。"
+    }
+  ],
+  "checks": [
+    {
+      "goal": "米家夜灯 2 在暗光下检测到人体活动后自行亮起",
+      "requires": [["MJYD02YL", "dark_motion_self_light"]],
+      "expected": "documented"
+    },
+    {
+      "goal": "已拥有多功能网关，选购一款具体的人体传感器，夜间经过时点亮网关自带夜灯",
+      "requires": [
+        ["DGNWG02LM", "compatible_motion_sensor_triggers_builtin_light"],
+        ["DGNWG02LM", "ambient_light_detection"],
+        ["DGNWG02LM", "verified_sensor_model_pairing"],
+        ["DGNWG02LM", "night_motion_rule"]
+      ],
+      "expected": "unknown"
+    },
+    {
+      "goal": "多功能网关从外部控制米家夜灯 2",
+      "requires": [["MJYD02YL", "switch_on_via_DGNWG02LM"]],
+      "expected": "unknown"
+    }
+  ]
+}
