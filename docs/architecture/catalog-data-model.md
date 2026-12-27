@@ -1,6 +1,6 @@
 # HomePilot 公共设备目录数据模型
 
-> v0.2 · 2026-12-26 · 设计草案 · 尚未建表或写图
+> v0.2 · 2026-12-26 · 目录表与 MIoT 图投影已实现，其他业务关系按下文规划
 >
 > [产品需求 §6](../product/prd-homepilot.md) · [宪章](constitution.md) · [走廊照明规格](../specs/001-hallway-lighting/spec.md) · [技术方案 §3](../specs/001-hallway-lighting/plan.md)
 
@@ -92,6 +92,8 @@ PostgreSQL 保存公共资料、审核决定和历史快照。Neo4j 从同一快
 **查询索引。** 优先覆盖当前版本下的品牌与零售型号、接口型号到规格、事实主体与平台及关系、反向网关对象、证据到事实、规格与报价时间。先利用主键前缀，新增索引前在真实查询上核对执行计划。
 
 ## 3. Neo4j 投影
+
+当前使用 Neo4j Enterprise 2026.11.0 和 [Cypher 25 图类型](../../db/neo4j/001_graph_type.cypher)。下表包含已实现和规划中的路径。实际同步写入 OF_BRAND、DECLARES、CITES。SUPPORTS_PROTOCOL、SUPPORTS_PLATFORM、PAIRS_WITH 已定义端点和字段，尚未接入数据。其他路径待实现。当前 CITES 从目录证据按批次关联到设备，factId 使用 evidenceId，后续业务事实才使用 relation_evidence。
 
 图中 `Model` 表示可选规格，键为 (version, variantId)，额外保存 modelId。其余节点为 Brand、Protocol、Platform、Capability、Evidence，键均为版本加业务 ID。能力节点按服务、成员类别、成员代码区分。接口声明与已验证业务能力使用不同关系。
 

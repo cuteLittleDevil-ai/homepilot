@@ -109,12 +109,12 @@ func project(ctx context.Context, id int64, models, edges, sources []map[string]
     SET e.url=x.url,e.kind=x.kind,e.locator=x.locator
     MERGE (m)-[r:CITES {version:$v,factId:x.evidence}]->(e) RETURN count(r)`, sources},
 			{`UNWIND $rows AS x MATCH (m:Model {version:$v,variantId:x.id})
-    MATCH (m)-[:CITES]->(:Evidence {version:$v,evidenceId:x.evidence})
+    MATCH (m)-[:CITES {version:$v}]->(:Evidence {version:$v,evidenceId:x.evidence})
     MERGE (c:Capability {version:$v,capabilityId:x.code})
     MERGE (m)-[r:DECLARES {version:$v,specUrn:x.spec,siid:toInteger(x.siid),memberKind:x.kind,iid:toInteger(x.iid)}]->(c)
     SET r.access=x.access,r.evidenceId=x.evidence RETURN count(r)`, edges},
 		} {
-			res, err := tx.Run(ctx, q.query, map[string]any{"v": id, "rows": q.rows})
+			res, err := tx.Run(ctx, "CYPHER 25 "+q.query, map[string]any{"v": id, "rows": q.rows})
 			if err != nil {
 				return false, err
 			}
@@ -126,7 +126,7 @@ func project(ctx context.Context, id int64, models, edges, sources []map[string]
 				return false, errors.New("missing or duplicate graph reference")
 			}
 		}
-		res, err := tx.Run(ctx, `RETURN
+		res, err := tx.Run(ctx, `CYPHER 25 RETURN
     COUNT {(:Model {version:$v})}, COUNT {(:Brand {version:$v})}, COUNT {(:Capability {version:$v})},
     COUNT {(:Evidence {version:$v})}, COUNT {(:Model {version:$v})-[:DECLARES {version:$v}]->(:Capability {version:$v})},
     COUNT {(:Model {version:$v})-[:CITES {version:$v}]->(:Evidence {version:$v})},
@@ -158,7 +158,7 @@ func ReadGraph(ctx context.Context, version int64, id string) (map[string]any, e
 	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "neo4j", AccessMode: neo4j.AccessModeRead})
 	defer session.Close(ctx)
 	return neo4j.ExecuteRead(ctx, session, func(tx neo4j.ManagedTransaction) (map[string]any, error) {
-		res, err := tx.Run(ctx, `MATCH (m:Model {version:$v,variantId:$id})-[:OF_BRAND {version:$v}]->(b:Brand {version:$v})
+		res, err := tx.Run(ctx, `CYPHER 25 MATCH (m:Model {version:$v,variantId:$id})-[:OF_BRAND {version:$v}]->(b:Brand {version:$v})
   MATCH (m)-[r:DECLARES {version:$v}]->(a:Capability {version:$v})
   MATCH (m)-[:CITES {version:$v}]->(e:Evidence {version:$v})
   WHERE e.evidenceId=r.evidenceId

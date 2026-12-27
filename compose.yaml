@@ -26,8 +26,10 @@ services:
       retries: 20
 
   neo4j:
-    image: neo4j:5.26-community
+    image: neo4j:2026.11.0-enterprise
     environment:
+      # Local evaluation only. Do not use this configuration for production.
+      NEO4J_ACCEPT_LICENSE_AGREEMENT: "eval"
       NEO4J_server_bolt_advertised__address: "127.0.0.1:17687"
     entrypoint: ["tini", "-g", "--", "/bin/sh", "-ec"]
     command:

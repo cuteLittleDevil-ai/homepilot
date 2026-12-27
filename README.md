@@ -4,6 +4,8 @@
 
 ## 启动开发数据库
 
+项目使用 Neo4j Enterprise 2026.11.0 进行本地评估。Compose 设置了 `NEO4J_ACCEPT_LICENSE_AGREEMENT=eval`，启动即接受[评估协议](https://neo4j.com/terms/licensing/)。仅在同意条款且符合授权范围时使用。评估有时限，请以启动日志中的剩余天数为准。
+
 在装有 Docker Compose v2、POSIX shell 和 OpenSSL 的环境中启动 Docker，进入仓库根目录执行
 
 ```sh
@@ -15,13 +17,27 @@ docker compose ps
 | 服务 | 本机连接 | 数据库 / 用户 |
 | --- | --- | --- |
 | PostgreSQL 17 | `127.0.0.1:5432` | `homepilot` / `homepilot` |
-| Neo4j 5.26 Community | `bolt://127.0.0.1:17687` | `neo4j` / `neo4j` |
+| Neo4j 2026.11.0 Enterprise | `bolt://127.0.0.1:17687` | `neo4j` / `neo4j` |
 
 打开 [Neo4j Browser](http://127.0.0.1:17474/)，连接时指定上表的 Bolt 地址，避免误连 Desktop 的 7687 端口。两个服务仅绑定本机回环地址。
 
 脚本首次运行在私有目录 `.secrets/` 生成两个独立密码，再次运行保留原文件。PostgreSQL 使用 `postgres_password` 文件内容，Neo4j 使用 `neo4j_auth` 文件中 `neo4j/` 后的部分。请在本机安全查看，勿提交、分享或打印到日志。
 
 执行 `docker compose down` 可停止服务并保留两个独立命名卷。再次启动执行 `docker compose up -d --wait`。保留密码文件并妥善备份，重新生成文件不会重置已有数据库的密码。不要使用 `down -v`，该选项会删除数据卷。
+
+### 初始化 Neo4j 图类型
+
+全新空库首次启动并通过健康检查后，在仓库根目录执行 `sh scripts/init-graph.sh`。不要让其他进程在初始化期间写入。脚本只对默认的 `neo4j` 数据库执行，发现节点或现有约束即停止。日常重启不需要再初始化。
+
+[图类型定义](db/neo4j/001_graph_type.cypher) 使用 Cypher 25，定义 6 类节点的复合主键、属性类型和 6 类有向关系的端点与属性。[索引脚本](db/neo4j/002_indexes.cypher) 增加按版本及技术型号查找的索引。图类型为开放模式，未声明的其他类型仍可写入，跨节点的版本一致性由同步程序维护。
+
+在 Neo4j Browser 中执行 `CYPHER 25 SHOW CURRENT GRAPH TYPE;` 查看定义。手动执行 `ALTER CURRENT GRAPH TYPE SET` 会替换现有约束。后续变更应单独评审并用增量迁移。
+
+在专用临时 Neo4j 实例（本机 Bolt 27687，同样的密码和图类型）上可执行以下写入测试。它会留下版本 -25 的测试记录，仅用于可丢弃的实例。
+
+```sh
+HOMEPILOT_ISOLATED=1 HOMEPILOT_GRAPH_FIXTURE=1 go test ./internal/catalog -run '^TestGraphTypeIntegration$' -count=1
+```
 
 ## 采集 MIoT 设备目录
 
