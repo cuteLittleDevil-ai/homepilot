@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 const GraphView = lazy(() => import('./GraphView'))
+import { MiShop } from './MiShop'
 import { Releases } from './Releases'
 import { categoryName } from './categories'
 import { Devices } from './Devices'
@@ -11,6 +12,7 @@ import {
   AppstoreOutlined,
   ClusterOutlined,
   FolderOpenOutlined,
+  ShoppingOutlined,
   DatabaseOutlined,
   ControlOutlined,
   AuditOutlined,
@@ -67,7 +69,7 @@ function Dashboard({ rev }: { rev: number }) {
               </div>
               <b>{fmt(x.n)}</b>
             </div>
-          )) ?? <Empty description="暂无已核实的国行商品"><Button href="#technical">查看技术资料</Button></Empty>}
+          )) ?? <Empty description="暂无已核实的国行商品"><Button href="#mi-shop">查看商城报价</Button></Empty>}
         </section>
         <section className="panel">
           <h3>商品审核进度</h3>
@@ -108,6 +110,13 @@ const pages = [
     icon: AppstoreOutlined,
     hint: '查看国行商品、参考价和协议的核实情况',
     view: (rev: number) => <Dashboard rev={rev} />,
+  },
+  {
+    id: 'mi-shop',
+    title: '商城采集',
+    icon: ShoppingOutlined,
+    hint: '小米商城公开报价，按单个规格展示。价格与库存以实际下单页面为准。',
+    view: (rev: number) => <MiShop rev={rev} />,
   },
   {
     id: 'devices',

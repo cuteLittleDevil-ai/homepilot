@@ -60,6 +60,25 @@ NEO4J_ACCEPT_LICENSE_AGREEMENT=eval docker compose up -d --wait
 HOMEPILOT_ISOLATED=1 HOMEPILOT_GRAPH_FIXTURE=1 go test ./internal/catalog -run '^TestGraphTypeIntegration$' -count=1
 ```
 
+## 采集小米商城商品
+
+在仓库根目录运行，基础采集只需 Go 1.26+ 和 Make。默认关键词为智能开关、吸顶灯、人体传感器、人在传感器、中枢网关。每个词只检查商城第一页，最多取前 3 个名称匹配的商品页，再逐页展开颜色、款式等规格。
+
+```sh
+make collect-mi
+# macOS 可选，需 Swift 编译器和 Vision，额外读取商品详情图片
+make collect-mi OCR=1
+# 自选关键词或指定商城链接中的 product_id，使用单独的输出目录
+make collect-mi KEYWORDS=智能开关,中枢网关 LIMIT=5 SHOP_OUT=.collector/shop-search
+make collect-mi IDS=21006,15755 SHOP_OUT=.collector/shop-example
+```
+
+打开后台[商城采集](http://127.0.0.1:8090/#mi-shop)查看默认目录的最新快照。刷新页面只读取本地文件。成功采集会替换对应目录的 `snapshot.json`，按内容摘要保存的详情响应在同目录 `raw/` 下。不要与 MIoT 采集共用目录。关键词与编号不能同时指定，单关键词上限 20 个商品页。请求间隔至少一秒，不使用登录态；无匹配、限流、解析失败或整批无价时保留旧快照。
+
+采集器使用小米商城公开网页使用的搜索和详情接口，接口结构可能变化。按 goods_id 去重，保留商品页、商城 SKU、商品图链接、采集时间、来源、内容摘要、售价及市场价（人民币分）。未提供的价格记为空，0 元保留。库存为未指定地址的接口提示，价格未计算额外服务、优惠券和地区补贴，均以实际下单为准。
+
+协议线索来自标题。启用 OCR 时还会从商品详情末尾最多 5 张图片中识别参数、网关要求，保留片段和原图链接。图片可能包含多个型号或条件限制，识别结果需要核实。候选报价仅作本地比对，不会自动关联技术型号、写入商品库或发布。确认国行型号、价格、协议及适用范围后再通过商品审核录入。
+
 ## 采集 MIoT 设备目录
 
 使用 Go 1.26 或更高版本，无需启动数据库或配置模型服务。默认从 [MIoT 目录](https://miot-spec.org/miot-spec-v2/instances?status=all) 提取全部 released 记录，按技术型号和完整规格 URN 区分版本。技术型号不能直接当作国行商品型号。

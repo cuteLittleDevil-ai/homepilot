@@ -87,7 +87,7 @@ export function Devices({rev,review=false,technical=false}:{rev:number,review?:b
  {review&&<Select value={status} onChange={x=>{setStatus(x);reset()}} options={Object.entries({'':'全部状态',...states}).map(([value,label])=>({value,label}))}/>}
  <small>{data?'共 '+fmt(data.total)+' 条':''}</small></div>
  {error?<Alert type="error" title={error}/>:<Table<Row> dataSource={data?.items} loading={!data} rowKey={x=>x.batch+x.key} scroll={{x:760}}
- locale={{emptyText:empty?<Empty description={review?'暂无商品审核记录。未关联商品的规格已单独收录。':'暂无已核实的国行商品。可从技术资料中选取规格，核实商品信息。'}>{!review&&<Button href="#technical">查看技术资料</Button>}</Empty>:<Empty description="没有符合筛选条件的记录"/>}}
+ locale={{emptyText:empty?<Empty description={review?'暂无商品审核记录。未关联商品的规格已单独收录。':'暂无已核实的国行商品。可从技术资料中选取规格，核实商品信息。'}><Button href="#mi-shop">查看商城报价</Button></Empty>:<Empty description="没有符合筛选条件的记录"/>}}
  pagination={{current:page,total:data?.total,pageSize:15,showSizeChanger:false,onChange:go}}
  columns={columns}/>}
  <Drawer title={technical?'技术资料详情':'商品详情'} size={710} open={!!row} onClose={()=>show(undefined)}

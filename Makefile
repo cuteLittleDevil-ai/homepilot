@@ -4,9 +4,12 @@ PORT ?= 8090
 OUT ?= .collector/make
 MODELS ?=
 OFFLINE ?= 0
-export PORT OUT MODELS OFFLINE
+SHOP_OUT ?= .collector/mi-shop
+LIMIT ?= 3
+OCR ?= 0
+export PORT OUT MODELS OFFLINE SHOP_OUT KEYWORDS IDS LIMIT
 
-.PHONY: help build frontend admin collector importer graph-builder collect import run
+.PHONY: help build frontend admin collector importer graph-builder collect import run mi-shop collect-mi
 
 help:
 	@printf '%s\n' \
@@ -15,12 +18,13 @@ help:
 	  '              MODELS=xiaomi.switch.pro1,xiaomi.switch.pro2 同时采集指定型号详情' \
 	  '              MODELS="*" 采集全部详情，首次可能需要数小时' \
 	  '              OUT=目录 指定快照位置，OFFLINE=1 使用已有缓存' \
+	  'make collect-mi  采集小米商城，KEYWORDS=智能开关 或 IDS=21006，OCR=1 启用 macOS 本地识图' \
 	  'make import   把 OUT 中的快照导入 PostgreSQL 待审核区' \
 	  'make run      构建前后端并启动管理页面，默认 PORT=8090，需先启动 PostgreSQL'
 
-build: admin collector importer graph-builder frontend
+build: admin collector importer graph-builder mi-shop frontend
 
-admin collector importer graph-builder:
+admin collector importer graph-builder mi-shop:
 	go build -o "$(BIN_DIR)/$@" ./cmd/$@
 
 frontend:
@@ -43,3 +47,11 @@ import: importer
 
 run: admin frontend
 	"$(BIN_DIR)/admin" -port "$$PORT"
+
+collect-mi: mi-shop
+ifeq ($(OCR),1)
+	swiftc scripts/mi-shop-ocr.swift -o "$(BIN_DIR)/mi-shop-ocr"
+else ifneq ($(OCR),0)
+	$(error OCR 仅支持 0 或 1)
+endif
+	"$(BIN_DIR)/mi-shop" -out "$$SHOP_OUT" -keywords "$$KEYWORDS" -ids "$$IDS" -limit "$$LIMIT" $(if $(filter 1,$(OCR)),-ocr)
