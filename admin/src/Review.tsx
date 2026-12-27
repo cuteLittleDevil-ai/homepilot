@@ -9,7 +9,7 @@ const sourceRules=[{required:true,message:'请填写来源链接'},{pattern:/^ht
 
 type Values={price?:string,binding?:{protocols?:string[]},note:string}
 
-export function Review({rows,done}:{rows:Row[],done:()=>void}){
+export function Review({rows,done,link=false}:{rows:Row[],done:()=>void,link?:boolean}){
  const {message}=App.useApp()
  const [status,set]=useState(''),[busy,wait]=useState(false)
  const approving=status==='approved'
@@ -28,8 +28,8 @@ export function Review({rows,done}:{rows:Row[],done:()=>void}){
  }
  const row=rows[0]
  return <>
- <Button disabled={!row} type="primary" onClick={()=>set('approved')}>审核商品</Button>
- <Button disabled={!row} danger onClick={()=>set('rejected')}>拒绝</Button>
+ <Button disabled={!row} type="primary" onClick={()=>set('approved')}>{link?'关联国行商品':'审核商品'}</Button>
+ {!link&&<Button disabled={!row} danger onClick={()=>set('rejected')}>拒绝</Button>}
  <Modal title={approving?'核实商品信息':'拒绝商品'} width={680} centered open={!!status} onCancel={()=>set('')} destroyOnHidden confirmLoading={busy} onOk={()=>form.submit()} okText={approving?'确认通过':'确认拒绝'} styles={{body:{maxHeight:'70vh',overflowY:'auto',paddingRight:8}}}>
  <Form form={form} layout="vertical" className="product-review" clearOnDestroy onFinish={submit} scrollToFirstError>
  {row&&<p><b>{categoryName(row.category)}</b>　{row.model} · V{row.version}</p>}

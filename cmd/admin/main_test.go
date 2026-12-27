@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
 	"net/http/httptest"
+	"os"
 	"testing"
 )
 
@@ -19,7 +22,7 @@ func TestLocalOnly(t *testing.T) {
 
 func TestInvalidFilters(t *testing.T) {
 	h := server{}.routes("127.0.0.1:8090")
-	for _, q := range []string{"page=-1", "page=abc", "kind=other", "page=999999", "queue=bad", "queue=ready&kind=capability"} {
+	for _, q := range []string{"page=-1", "page=abc", "kind=other", "page=999999", "queue=bad", "queue=ready&kind=capability", "queue=products&kind=capability", "queue=review&kind=capability"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:8090/api/items?"+q, nil))
 		if w.Code != 400 {
@@ -36,5 +39,55 @@ func TestGraphRequiresVersion(t *testing.T) {
 		if w.Code != 400 {
 			t.Fatal(value, w.Code)
 		}
+	}
+}
+
+// Read-only check against an isolated catalog with both linked and unlinked specifications.
+func TestIsolatedCatalogSections(t *testing.T) {
+	if os.Getenv("HOMEPILOT_ISOLATED") != "1" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	t.Chdir("../..")
+	db, err := catalog.Open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	h := server{db}.routes("127.0.0.1:8090")
+	get := func(path string, dst any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:8090/api/"+path, nil))
+		if w.Code != 200 {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var o struct{ Products, Technical, Pending, Total int }
+	get("overview", &o)
+	if o.Products == 0 || o.Technical == 0 {
+		t.Skip("requires both product and technical records")
+	}
+	count := func(queue string) int {
+		var list struct {
+			Total int
+			Items []struct {
+				Binding      json.RawMessage
+				Capabilities int
+			}
+		}
+		get("items?queue="+queue, &list)
+		for _, row := range list.Items {
+			linked := string(row.Binding) != "null"
+			if (queue == "products" && !linked) || (queue == "ready" && (linked || row.Capabilities == 0)) || (queue == "missing" && (linked || row.Capabilities != 0)) {
+				t.Fatalf("wrong record in %s", queue)
+			}
+		}
+		return list.Total
+	}
+	if count("ready")+count("missing") != o.Technical || count("products") != o.Products || count("review") != o.Total || count("review&status=pending") != o.Pending {
+		t.Fatal("catalog sections disagree with overview")
 	}
 }

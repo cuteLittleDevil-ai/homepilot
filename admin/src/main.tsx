@@ -10,6 +10,7 @@ import zhCN from 'antd/locale/zh_CN'
 import {
   AppstoreOutlined,
   ClusterOutlined,
+  FolderOpenOutlined,
   DatabaseOutlined,
   ControlOutlined,
   AuditOutlined,
@@ -20,9 +21,10 @@ import { useData, date, fmt } from './api'
 import './style.css'
 
 type Overview = {
-  models: number
-  devices: number
-  caps: number
+  products: number
+  priced: number
+  withProtocols: number
+  technical: number
   pending: number
   approved: number
   rejected: number
@@ -36,9 +38,9 @@ function Dashboard({ rev }: { rev: number }) {
   if (error) return <Alert type="error" title={error} />
   if (!d) return <Spin />
   const stats = [
-    ['技术型号', d.models, DatabaseOutlined],
-    ['设备规格', d.devices, ClusterOutlined],
-    ['能力声明', d.caps, ControlOutlined],
+    ['国行商品', d.products, DatabaseOutlined],
+    ['有参考价', d.priced, ClusterOutlined],
+    ['已知协议', d.withProtocols, ControlOutlined],
     ['待审核商品', d.pending, AuditOutlined],
   ] as const
   return (
@@ -55,7 +57,7 @@ function Dashboard({ rev }: { rev: number }) {
       <div className="dash">
         <section className="panel">
           <h3>
-            设备规格分布 <small>数量前 7 的品类</small>
+            商品品类分布 <small>数量前 7 的品类</small>
           </h3>
           {d.classes?.map((x) => (
             <div className="bar" key={x.name}>
@@ -65,10 +67,11 @@ function Dashboard({ rev }: { rev: number }) {
               </div>
               <b>{fmt(x.n)}</b>
             </div>
-          )) ?? <Empty description="尚未导入设备" />}
+          )) ?? <Empty description="暂无已核实的国行商品"><Button href="#technical">查看技术资料</Button></Empty>}
         </section>
         <section className="panel">
           <h3>商品审核进度</h3>
+          {!d.total ? <Empty description="暂无商品审核记录" /> : <>
           <div className="rate">
             {d.total ? ((1 - d.pending / d.total) * 100).toFixed(1) : 0}% <small>已处理</small>
           </div>
@@ -87,11 +90,11 @@ function Dashboard({ rev }: { rev: number }) {
               {t}
               <b>{fmt(n)}</b>
             </div>
-          ))}
+          ))}</>}
         </section>
       </div>
       <section className="panel source">
-        <DatabaseOutlined /> MIoT Spec{' '}
+        <FolderOpenOutlined /> <a href="#technical">技术资料 · {fmt(d.technical)} 条未关联规格</a>
         <small>最近采集　{d.captured ? date(d.captured) : '暂无'}</small>
         <span>正式目录　{d.current ? 'V' + d.current : '未发布'}</span>
       </section>
@@ -103,14 +106,14 @@ const pages = [
     id: 'home',
     title: '工作台',
     icon: AppstoreOutlined,
-    hint: '查看 MIoT 设备目录与审核进度',
+    hint: '查看国行商品、参考价和协议的核实情况',
     view: (rev: number) => <Dashboard rev={rev} />,
   },
   {
     id: 'devices',
-    title: '设备目录',
+    title: '商品目录',
     icon: DatabaseOutlined,
-    hint: '按技术型号查看版本、能力与采集来源',
+    hint: '查看已核实的国行商品及价格、协议来源',
     view: (rev: number) => <Devices rev={rev} />,
   },
   {
@@ -119,6 +122,13 @@ const pages = [
     icon: AuditOutlined,
     hint: '核实国行商品、参考价与通信协议。接口声明仅供参考。',
     view: (rev: number) => <Devices key={rev} rev={rev} review />,
+  },
+  {
+    id: 'technical',
+    title: '技术资料',
+    icon: FolderOpenOutlined,
+    hint: '尚未关联国行商品的 MIoT 规格。仅供查阅，不计入商品审核进度。',
+    view: (rev: number) => <Devices key={rev} rev={rev} technical />,
   },
   {
     id: 'releases',

@@ -88,19 +88,25 @@ func (s server) query(c *gin.Context, sql string, args ...any) {
 }
 
 func (s server) overview(c *gin.Context) {
-	s.query(c, `WITH details AS (
- select distinct batch_id from catalog.collection_items where item_kind='capability'
+	s.query(c, `WITH devices as (
+ select d.batch_id,d.review_status,d.captured_at,split_part(d.item_key,':',4) category,b.payload binding
+ from catalog.collection_items d left join catalog.collection_items b
+ on b.batch_id=d.batch_id and b.item_key='cn/'||d.item_key and b.item_kind='binding' and b.review_status='approved'
+ where d.item_kind='device'
+ ), products as (
+ select * from devices where binding is not null and review_status='approved'
  )
  SELECT json_build_object(
- 'models',count(distinct payload->>'model') filter(where item_kind='device'),
- 'devices',count(*) filter(where item_kind='device'),
- 'caps',count(*) filter(where item_kind='capability'),
- 'pending',count(*) filter(where item_kind='device' and details.batch_id is not null and review_status='pending'),
- 'approved',count(*) filter(where item_kind='device' and details.batch_id is not null and review_status='approved'),
- 'rejected',count(*) filter(where item_kind='device' and details.batch_id is not null and review_status='rejected'),
- 'total',count(*) filter(where item_kind='device' and details.batch_id is not null),'captured',max(captured_at),
- 'classes',(select json_agg(t) from (select split_part(item_key,':',4) as name,count(*) as n
- from catalog.collection_items where item_kind='device' group by 1 order by 2 desc,1 limit 7)t),
+ 'products',(select count(*) from products),
+ 'priced',(select count(*) from products where binding->>'PriceFen' is not null),
+ 'withProtocols',(select count(*) from products where jsonb_array_length(binding->'Protocols')>0),
+ 'technical',(select count(*) from devices where binding is null),
+ 'pending',count(*) filter(where review_status='pending'),
+ 'approved',count(*) filter(where review_status='approved'),
+ 'rejected',count(*) filter(where review_status='rejected'),
+ 'total',count(*),'captured',(select max(captured_at) from devices),
+ 'classes',(select json_agg(t) from (select category as name,count(*) as n
+ from products group by 1 order by 2 desc,1 limit 7)t),
  'current',(select release_id from catalog.catalog_versions where is_current))
- from catalog.collection_items left join details using(batch_id) where item_kind in ('device','capability')`)
+ from devices where binding is not null or review_status in ('rejected','revoked')`)
 }

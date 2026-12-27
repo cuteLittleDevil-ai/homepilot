@@ -13,12 +13,13 @@ func (s server) items(c *gin.Context) {
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
 	kind, status := c.DefaultQuery("kind", "device"), c.Query("status")
 	queue := c.Query("queue")
-	if (queue != "" && (kind != "device" || (queue != "ready" && queue != "missing"))) || err != nil || page < 1 || page > 100000 || (kind != "device" && kind != "capability") || len(c.Query("q")) > 180 {
+	validQueue := queue == "" || (kind == "device" && (queue == "products" || queue == "review" || queue == "ready" || queue == "missing"))
+	if !validQueue || err != nil || page < 1 || page > 100000 || (kind != "device" && kind != "capability") || len(c.Query("q")) > 180 {
 		bad(c, "无效的筛选条件")
 		return
 	}
 	s.query(c, `WITH counts AS (select batch_id,count(*) n from catalog.collection_items where item_kind='capability' group by 1),
- filtered AS (
+ scoped AS (
  select i.batch_id batch,i.item_key key,i.item_kind kind,i.review_status status,i.captured_at captured,
  d.payload->>'model' model,d.payload->'version' version,split_part(d.item_key,':',4) category,
  b.payload as binding,coalesce(n,0) capabilities,CASE WHEN i.item_kind='capability' THEN i.payload END member
@@ -27,14 +28,17 @@ func (s server) items(c *gin.Context) {
  left join catalog.collection_items b on b.batch_id=d.batch_id and b.item_key='cn/'||d.item_key
  and b.item_kind='binding' and b.review_status='approved'
  left join counts on i.batch_id=counts.batch_id
- where i.item_kind=$1 and ($2='' or i.review_status=$2)
- and ($3='' or strpos(lower((d.payload->>'model')||' '||i.item_key||' '||coalesce(i.payload->>'type','')||' '||coalesce(b.payload->>'Name','')||' '||coalesce(b.payload->>'SKU','')||' '||coalesce(b.payload->>'Protocols','')),lower($3))>0)
- and ($6='' or ($6='ready' and n>0) or ($6='missing' and n is null))
- and ($4='' or split_part(d.item_key,':',4)=$4))
+ where i.item_kind=$1 and (
+ $6='' or ($6='products' and b.item_key is not null and d.review_status='approved')
+ or ($6='review' and (b.item_key is not null or d.review_status in ('rejected','revoked')))
+ or (b.item_key is null and (($6='ready' and n>0) or ($6='missing' and n is null))))
+ ), filtered as (
+ select * from scoped where ($2='' or status=$2)
+ and ($3='' or strpos(lower(concat_ws(' ',model,key,member->>'type',binding->>'Brand',binding->>'Name',binding->>'SKU',binding->>'Protocols')),lower($3))>0)
+ and ($4='' or category=$4))
  select json_build_object('total',(select count(*) from filtered),
  'items',coalesce((select json_agg(t) from (select * from filtered order by capabilities desc,model,version desc,key,batch limit 15 offset $5)t),'[]'),
- 'categories',(select json_agg(name order by name) from (select distinct split_part(item_key,':',4) name from catalog.collection_items d left join counts using(batch_id) where item_kind='device'
- and ($6='' or ($6='ready' and n>0) or ($6='missing' and n is null)))x))`,
+ 'categories',(select json_agg(distinct category order by category) from scoped))`,
 		kind, status, c.Query("q"), c.Query("category"), (page-1)*15, queue)
 }
 

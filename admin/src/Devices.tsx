@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import type {TableColumnsType} from 'antd'
 import {categoryName} from './categories'
 import {TechnicalHints} from './TechnicalHints'
 import {Review} from './Review'
@@ -30,9 +31,11 @@ function Facts({row,rev}:{row:Row,rev:number}){
  if(!data)return error?<Alert title={error} type="error"/>:<Spin/>
  const {device:d,members,history}=data
  return <>
- <div className="row"><b>{categoryName(row.category)}　{row.model} · V{row.version}</b>{members.length?statusTag(d.review_status):<Tag>待补采</Tag>}</div>
+ <div className="row"><b>{categoryName(row.category)}　{row.model} · V{row.version}</b>{data.binding?statusTag(d.review_status):<Tag>技术资料</Tag>}</div>
+ {data.binding&&<>
  <p>参考价　<Price product={data.binding}/>　{data.binding?.PriceURL&&<a href={data.binding.PriceURL} target="_blank" rel="noreferrer">价格来源 ↗</a>}</p>
  <p>支持协议　<Protocols product={data.binding}/>　{data.binding?.ProtocolURL&&<a href={data.binding.ProtocolURL} target="_blank" rel="noreferrer">协议来源 ↗</a>}</p>
+ </>}
  <p className="mono">{row.key}</p>
  <div className="row"><small>采集于 {date(d.captured_at)}</small><a href={d.source_url} target="_blank" rel="noreferrer">查看 MIoT 来源 ↗</a></div>
  {data.binding&&<p>{data.binding.Brand} · {data.binding.Name} · <a href={data.binding.URL} target="_blank" rel="noreferrer">{data.binding.SKU} ↗</a></p>}
@@ -52,36 +55,43 @@ function Facts({row,rev}:{row:Row,rev:number}){
  </>
 }
 
-export function Devices({rev,review=false}:{rev:number,review?:boolean}){
- const [q,search]=useState(''),[category,filter]=useState(''),[status,setStatus]=useState(review?'pending':'')
+export function Devices({rev,review=false,technical=false}:{rev:number,review?:boolean,technical?:boolean}){
+ const [q,search]=useState(''),[category,filter]=useState(''),[status,setStatus]=useState('')
  const [page,go]=useState(1),[row,show]=useState<Row>()
- const [tab,change]=useState('device'),[selected,select]=useState<Row[]>([]),[version,update]=useState(0)
- const queue=review?(tab==='missing'?'missing':'ready'):''
+ const [tab,change]=useState('ready'),[version,update]=useState(0)
+ const queue=technical?tab:review?'review':'products'
  const params=new URLSearchParams({q,category,status,queue,page:String(page)})
  const {data,error}=useData<List>('items?'+params,rev+version)
- const reset=()=>{go(1);select([])}
+ const reset=()=>go(1)
+ const columns:TableColumnsType<Row>=technical?[
+  {title:'设备类别',render:(_,x)=><b>{categoryName(x.category)}</b>},
+  {title:'技术型号',dataIndex:'model'},
+  {title:'版本',width:80,render:(_,x)=>'V'+x.version},
+  {title:'接口声明',width:112,render:(_,x)=>x.capabilities?fmt(x.capabilities)+' 条':'未采集'},
+  {title:'采集日期',width:124,render:(_,x)=><small>{date(x.captured).split(' ')[0]}</small>},
+ ]:[
+  {title:'商品类别',width:140,render:(_,x)=><b title={x.category}>{categoryName(x.category)}</b>},
+  {title:'商品 / 型号',render:(_,x)=><>{x.binding&&<div><b>{x.binding.Name}</b> · {x.binding.SKU}</div>}<small>{x.model} · V{x.version}</small></>},
+  {title:'参考价',width:110,render:(_,x)=><Price product={x.binding}/>},
+  {title:'支持协议',width:148,render:(_,x)=><Protocols product={x.binding}/>},
+  {title:'商品审核',width:106,render:(_,x)=>statusTag(x.status)},
+ ]
+ columns.push({title:'操作',width:90,render:(_,x)=><Button type="link" onClick={()=>show(x)}>详情</Button>})
+ const empty=!technical&&!q&&!category&&!status
  return <section className="panel">
- {review&&<div className="toolbar">
- <Segmented value={tab} options={[{value:'device',label:'商品审核'},{value:'missing',label:'待补采'}]} onChange={x=>{change(x);filter('');reset()}}/>
- {tab==='missing'?<small>缺少规格明细，暂不计入审核进度</small>:<>
- <Review rows={selected} done={()=>{reset();update(v=>v+1)}}/>
- <small>选择一款商品核实，技术提示不影响发布</small></>}</div>}
  <div className="toolbar">
- <Input allowClear prefix={<SearchOutlined/>} placeholder="搜索商品名、型号或协议" value={q} maxLength={160} onChange={e=>{search(e.target.value);reset()}}/>
+ {technical&&<Segmented value={tab} options={[{value:'ready',label:'有接口明细'},{value:'missing',label:'仅目录索引'}]} onChange={x=>{change(x);filter('');reset()}}/>}
+ <Input allowClear prefix={<SearchOutlined/>} placeholder={technical?'搜索技术型号或规格 URN':'搜索商品名、型号或协议'} value={q} maxLength={160} onChange={e=>{search(e.target.value);reset()}}/>
  <Select showSearch={{optionFilterProp:'label'}} value={category} onChange={x=>{filter(x);reset()}} options={['',...data?.categories||[]].map(value=>({value,label:value?categoryName(value):'全部品类'}))}/>
- <Select value={status} onChange={x=>{setStatus(x);reset()}} options={Object.entries({'':'全部状态',...states}).map(([value,label])=>({value,label}))}/>
+ {review&&<Button href="#technical">从技术资料关联商品</Button>}
+ {review&&<Select value={status} onChange={x=>{setStatus(x);reset()}} options={Object.entries({'':'全部状态',...states}).map(([value,label])=>({value,label}))}/>}
  <small>{data?'共 '+fmt(data.total)+' 条':''}</small></div>
- {error?<Alert type="error" title={error}/>:<Table<Row> rowSelection={review&&tab!=='missing'?{type:'radio',selectedRowKeys:selected.map(x=>x.batch+x.key),onChange:(_,rows)=>select(rows),getCheckboxProps:x=>({disabled:x.status!=='pending'})}:undefined} dataSource={data?.items} loading={!data} rowKey={x=>x.batch+x.key} scroll={{x:760}}
- pagination={{current:page,total:data?.total,pageSize:15,showSizeChanger:false,onChange:x=>{go(x);select([])}}}
- columns={[
- {title:'商品类别',width:136,render:(_,x)=><b title={x.category}>{categoryName(x.category)}</b>},
- {title:'商品 / 技术型号',render:(_,x)=><>{x.binding&&<div><b>{x.binding.Name}</b> · {x.binding.SKU}</div>}{x.model} <small>V{x.version}</small></>},
- {title:'参考价',width:110,render:(_,x)=><Price product={x.binding}/>},
- {title:'支持协议',width:148,render:(_,x)=><Protocols product={x.binding}/>},
- {title:'商品审核',width:106,render:(_,x)=>x.capabilities?statusTag(x.status):<Tag>待补采</Tag>},
- ...(review?[]:[{title:'采集日期',width:120,render:(_:unknown,x:Row)=><small>{date(x.captured).split(' ')[0]}</small>}]),
- {title:'操作',width:90,render:(_:unknown,x:Row)=><Button type="link" onClick={()=>show(x)}>详情</Button>}
- ]}/>}
- <Drawer title="规格详情" size={710} open={!!row} onClose={()=>show(undefined)}>{row&&<Facts row={row} rev={rev+version}/>}</Drawer>
+ {error?<Alert type="error" title={error}/>:<Table<Row> dataSource={data?.items} loading={!data} rowKey={x=>x.batch+x.key} scroll={{x:760}}
+ locale={{emptyText:empty?<Empty description={review?'暂无商品审核记录。未关联商品的规格已单独收录。':'暂无已核实的国行商品。可从技术资料中选取规格，核实商品信息。'}>{!review&&<Button href="#technical">查看技术资料</Button>}</Empty>:<Empty description="没有符合筛选条件的记录"/>}}
+ pagination={{current:page,total:data?.total,pageSize:15,showSizeChanger:false,onChange:go}}
+ columns={columns}/>}
+ <Drawer title={technical?'技术资料详情':'商品详情'} size={710} open={!!row} onClose={()=>show(undefined)}
+ footer={(technical||review)&&row?.status==='pending'&&row.capabilities>0?<Review link={technical} rows={[row]} done={()=>{show(undefined);reset();update(v=>v+1)}}/>:null}>
+ {row&&<Facts row={row} rev={rev+version}/>}</Drawer>
  </section>
 }
