@@ -65,7 +65,7 @@ function ShopFacts({row}:{row:Row}){
  <p>参考价　<Price product={b}/>　{b.PriceURL&&<a href={b.PriceURL} target="_blank" rel="noreferrer">价格来源 ↗</a>}</p>
  <p>支持协议　<Protocols product={b}/>　{b.ProtocolURL&&<a href={b.ProtocolURL} target="_blank" rel="noreferrer">协议来源 ↗</a>}</p>
  <p>采集于 {date(row.captured)}</p>
- <Alert type="info" title="尚未关联技术型号，暂不参与发布。" description="打开有接口明细的技术资料，点击「关联国行商品」，再选中此商城商品。"/>
+ <Alert type="info" title="已审核入库，可直接参与发布。" description="如需补充 MIoT 接口明细，可按需在技术资料中关联此商品。"/>
  <p><Button href="#technical">去关联技术资料</Button></p>
  </>
 }
@@ -86,7 +86,7 @@ export function Devices({rev,review=false,technical=false}:{rev:number,review?:b
   {title:'采集日期',width:124,render:(_,x)=><small>{date(x.captured).split(' ')[0]}</small>},
  ]:[
   {title:'商品类别',width:140,render:(_,x)=><b title={x.category}>{categoryName(x.category)}</b>},
-  {title:'商品 / 型号',render:(_,x)=><>{x.binding&&<div><b>{x.binding.Name}</b>{x.binding.SKU&&' · '+x.binding.SKU}</div>}<small>{x.kind==='shop_product'?'商城 '+x.binding?.Quote?.goodsId+' · 未关联技术型号':x.model+' · V'+x.version}</small></>},
+  {title:'商品 / 型号',render:(_,x)=><>{x.binding&&<div><b>{x.binding.Name}</b>{x.binding.SKU&&' · '+x.binding.SKU}</div>}<small>{x.kind==='shop_product'?'商城 '+x.binding?.Quote?.goodsId+' · 独立商品':x.model+' · V'+x.version}</small></>},
   {title:'参考价',width:110,render:(_,x)=><Price product={x.binding}/>},
   {title:'支持协议',width:148,render:(_,x)=><Protocols product={x.binding}/>},
   {title:'商品审核',width:106,render:(_,x)=>statusTag(x.status)},

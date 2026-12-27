@@ -72,7 +72,7 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
  {!item&&!link&&<Button disabled={!row} danger onClick={()=>set('rejected')}>拒绝</Button>}
  <Modal title={item?'商城商品审核入库':approving?'核实商品信息':'拒绝商品'} width={680} centered open={!!status} onCancel={()=>set('')} destroyOnHidden confirmLoading={busy} onOk={()=>form.submit()} okText={item?'确认入库':approving?'确认通过':'确认拒绝'} styles={{body:{maxHeight:'70vh',overflowY:'auto',paddingRight:8}}}>
  <Form form={form} initialValues={initial} layout="vertical" className="product-review" clearOnDestroy onFinish={submit} scrollToFirstError>
- {item&&<p>{categoryName(item.category)} · 商城编号 {item.goodsId}　<a href={item.url} target="_blank" rel="noreferrer">核对商城原页 ↗</a><br/><small>入库后可补关联 MIoT，未关联前不参与发布。确认后无法在界面撤销。</small></p>}
+ {item&&<p>{categoryName(item.category)} · 商城编号 {item.goodsId}　<a href={item.url} target="_blank" rel="noreferrer">核对商城原页 ↗</a><br/><small>入库后可直接参与目录发布，技术型号可按需后续补绑。确认后无法在界面撤销。</small></p>}
  {link&&existing.error&&<p>{existing.error}</p>}
  {link&&!!existing.data?.length&&<Form.Item name="shopBatch" label="关联已入库商城商品（可选）">
  <Select allowClear showSearch={{optionFilterProp:'label'}} placeholder="搜索名称或商城编号，留空新建商品" options={(ranked.length?ranked:existing.data).map(x=>({value:x.batch,label:(x===ranked[0]?'建议 · ':'')+x.binding.Name+' · '+x.goodsId}))} onChange={selectProduct}/>

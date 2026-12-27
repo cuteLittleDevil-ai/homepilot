@@ -68,7 +68,7 @@ func Sync(ctx context.Context, db *pgxpool.Pool, version int64) (GraphCounts, er
 		}
 		var models, edges, sources []map[string]any
 		err = tx.QueryRow(ctx, `select
-   (select json_agg(t) from (select variant_id id,model_id model,display_name name,brand,retail_model sku,evidence_id evidence
+   (select json_agg(t) from (select variant_id id,model_id model,display_name name,brand,coalesce(retail_model,'') sku,evidence_id evidence
     from catalog.devices where release_id=$1)t),
    (select json_agg(t) from (select i.variant_id id,c.spec_urn spec,siid::text,member_kind kind,iid::text,
     service_code||'.'||member_kind||'.'||member_code code,access,c.evidence_id evidence
@@ -98,8 +98,8 @@ func Sync(ctx context.Context, db *pgxpool.Pool, version int64) (GraphCounts, er
 }
 
 func project(ctx context.Context, id int64, models, edges, sources []map[string]any, expected GraphCounts) error {
-	if len(models) == 0 || len(sources) != 2*len(models)+len(edges) {
-		return errors.New("incomplete MIoT projection")
+	if len(models) == 0 || len(sources) < len(models)+len(edges) || len(sources) > 2*len(models)+len(edges) {
+		return errors.New("incomplete catalog projection")
 	}
 	driver, err := graphDriver()
 	if err != nil {
@@ -129,6 +129,9 @@ func project(ctx context.Context, id int64, models, edges, sources []map[string]
     MERGE (m)-[r:DECLARES {version:$v,specUrn:x.spec,siid:toInteger(x.siid),memberKind:x.kind,iid:toInteger(x.iid)}]->(c)
     SET r.access=x.access,r.evidenceId=x.evidence RETURN count(r)`, edges},
 		} {
+			if len(q.rows) == 0 {
+				continue
+			}
 			res, err := tx.Run(ctx, "CYPHER 25 "+q.query, map[string]any{"v": id, "rows": q.rows})
 			if err != nil {
 				return false, err
@@ -174,12 +177,13 @@ func ReadGraph(ctx context.Context, version int64, id string) (map[string]any, e
 	defer session.Close(ctx)
 	return neo4j.ExecuteRead(ctx, session, func(tx neo4j.ManagedTransaction) (map[string]any, error) {
 		res, err := tx.Run(ctx, `CYPHER 25 MATCH (m:Model {version:$v,variantId:$id})-[:OF_BRAND {version:$v}]->(b:Brand {version:$v})
-  MATCH (m)-[:CITES {version:$v}]->(device:Evidence {version:$v,kind:'device'})
+  MATCH (m)-[:CITES {version:$v}]->(device:Evidence {version:$v})
+  WHERE device.kind IN ['device','shop_product']
   OPTIONAL MATCH (m)-[r:DECLARES {version:$v}]->(a:Capability {version:$v}),
                  (m)-[:CITES {version:$v}]->(e:Evidence {version:$v})
   WHERE e.evidenceId=r.evidenceId
   WITH m,b,device,r,a,e ORDER BY r.siid,r.iid,r.memberKind
-  RETURN m.modelId AS model,m.sku AS sku,b.brandId AS brand,coalesce(r.specUrn,device.locator) AS spec,
+  RETURN m.modelId AS model,m.name AS name,m.sku AS sku,b.brandId AS brand,device.kind AS kind,device.url AS url,coalesce(r.specUrn,device.locator) AS spec,
   collect(CASE WHEN r IS NULL THEN null ELSE {kind:r.memberKind,siid:r.siid,iid:r.iid,code:a.capabilityId,access:r.access,url:e.url,status:'published'} END) AS members`, map[string]any{"v": version, "id": id})
 		if err != nil {
 			return nil, err

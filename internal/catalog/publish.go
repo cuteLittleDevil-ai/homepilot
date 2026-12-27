@@ -15,6 +15,7 @@ type Preview struct {
 	Token                          string
 	Changed, Conflict              bool
 	technical                      []Ref
+	miotDevices, shopDevices       int
 }
 
 type reader interface {
@@ -22,18 +23,25 @@ type reader interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
-// Human review covers the product binding. Imported declarations are technical
-// evidence only. Preserve explicit historical exclusions without blocking a product.
+// Human review covers the product binding or standalone shop admission.
+// Imported declarations are technical evidence only. Preserve explicit historical exclusions without blocking a product.
 const eligible = `with eligible as (
  select batch_id from catalog.collection_items where item_kind in ('device','binding')
  group by batch_id having count(*) filter(where item_kind='device' and review_status='approved')=1
  and count(*) filter(where item_kind='binding' and review_status='approved' and payload->>'Confirmed'='true')=1
  and not bool_or(review_status='pending')
+), standalone_shop as (
+ select p.batch_id from catalog.collection_items p
+ where p.item_kind='shop_product' and p.review_status='approved' and p.payload->>'Confirmed'='true'
+ and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link')
 ), facts as (
  select i.* from catalog.collection_items i join eligible using(batch_id)
  where (item_kind in ('device','binding') and review_status='approved')
  or (item_kind='capability' and review_status in ('pending','approved') and (batch_id,item_key) in
  (select "Batch","Key" from jsonb_to_recordset($1::jsonb) as refs("Batch" text,"Key" text)))
+ union all
+ select p.* from catalog.collection_items p join standalone_shop using(batch_id)
+ where p.item_kind='shop_product'
 ) `
 
 func Plan(ctx context.Context, db reader) (p Preview, err error) {
@@ -44,14 +52,17 @@ func Plan(ctx context.Context, db reader) (p Preview, err error) {
 	err = db.QueryRow(ctx, eligible+`, current_version as (select coalesce(max(release_id),0) id from catalog.catalog_versions where is_current),
  previous as (select batch_id,item_key from catalog.evidence where release_id=(select id from current_version))
  select (select id from current_version),
- count(*) filter(where item_kind='device'),count(*) filter(where item_kind='capability'),
+ count(*) filter(where item_kind in ('device','shop_product')),
+ count(*) filter(where item_kind='device'),
+ count(*) filter(where item_kind='shop_product'),
+ count(*) filter(where item_kind='capability'),
  (select count(*) from catalog.collection_items where item_kind='device' and review_status='approved')-count(*) filter(where item_kind='device'),
  encode(sha256(convert_to(coalesce(string_agg(to_jsonb(f)::text,'|' order by batch_id,item_key),'') || '/' || (select id from current_version),'UTF8')),'hex'),
  exists(select batch_id,item_key from facts except select * from previous),
  exists(select * from previous except select batch_id,item_key from facts)
- or exists(select 1 from facts where item_kind='binding' group by lower(payload->>'Brand'),lower(payload->>'SKU') having count(*)>1)
+ or exists(select 1 from facts where item_kind in ('binding','shop_product') and coalesce(payload->>'SKU','')<>'' group by lower(payload->>'Brand'),lower(payload->>'SKU') having count(*)>1)
  or exists(select 1 from facts where item_kind='device' group by item_key having count(*)>1)
- from facts f`, p.technical).Scan(&p.Parent, &p.Devices, &p.Capabilities, &p.Waiting, &p.Token, &p.Changed, &p.Conflict)
+ from facts f`, p.technical).Scan(&p.Parent, &p.Devices, &p.miotDevices, &p.shopDevices, &p.Capabilities, &p.Waiting, &p.Token, &p.Changed, &p.Conflict)
 	return
 }
 
@@ -85,7 +96,7 @@ func Publish(ctx context.Context, db *pgxpool.Pool, token, note string) (int64, 
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() != int64(2*p.Devices+p.Capabilities) {
+		if tag.RowsAffected() != int64(2*p.miotDevices+p.shopDevices+p.Capabilities) {
 			return ErrPublish
 		}
 		for _, step := range []struct {
@@ -96,10 +107,16 @@ func Publish(ctx context.Context, db *pgxpool.Pool, token, note string) (int64, 
    select $1,d.batch_id,d.payload->>'model',b.payload->>'SKU',b.payload->>'Brand',b.payload->>'Name',split_part(d.item_key,':',4),'CN',b.payload->>'SKU',e.evidence_id
    from catalog.evidence e join catalog.collection_items b using(batch_id,item_key)
    join catalog.collection_items d on d.batch_id=b.batch_id and d.item_kind='device'
-   where e.release_id=$1 and e.source_kind='binding' and b.item_key='cn/'||d.item_key`, p.Devices},
+   where e.release_id=$1 and e.source_kind='binding' and b.item_key='cn/'||d.item_key`, p.miotDevices},
+			{`insert into catalog.devices(release_id,variant_id,model_id,variant_code,brand,display_name,category,region,retail_model,evidence_id)
+   select $1,p.batch_id,'mi-shop:'||coalesce(p.payload->'Quote'->>'productId',p.batch_id),
+   coalesce(nullif(p.payload->>'SKU',''),'goods-'||coalesce(p.payload->'Quote'->>'goodsId',p.batch_id)),
+   p.payload->>'Brand',p.payload->>'Name',coalesce(nullif(p.payload->'Quote'->>'category',''),'other'),'CN',nullif(p.payload->>'SKU',''),e.evidence_id
+   from catalog.evidence e join catalog.collection_items p using(batch_id,item_key)
+   where e.release_id=$1 and e.source_kind='shop_product'`, p.shopDevices},
 			{`insert into catalog.device_identifiers(release_id,binding_id,variant_id,namespace,raw_value,normalized_value,spec_urn,evidence_id)
    select $1,batch_id,batch_id,'miot',payload->>'model',lower(payload->>'model'),item_key,evidence_id
-   from catalog.evidence join catalog.collection_items using(batch_id,item_key) where release_id=$1 and source_kind='device'`, p.Devices},
+   from catalog.evidence join catalog.collection_items using(batch_id,item_key) where release_id=$1 and source_kind='device'`, p.miotDevices},
 			{`insert into catalog.device_capabilities(release_id,spec_urn,siid,member_kind,iid,service_code,member_code,access,value_format,parameters,evidence_id)
    select $1,i.spec_urn,(c.payload->>'siid')::int,c.payload->>'memberKind',(c.payload->>'iid')::int,
    split_part(c.payload->>'service',':',4),split_part(c.payload->>'type',':',4),
@@ -115,6 +132,14 @@ func Publish(ctx context.Context, db *pgxpool.Pool, token, note string) (int64, 
 			if tag.RowsAffected() != int64(step.expected) {
 				return ErrPublish
 			}
+		}
+		if _, err = tx.Exec(ctx, `insert into catalog.device_prices(release_id,price_id,variant_id,amount_fen,currency,channel,observed_at,is_reference,evidence_id)
+   select $1,e.batch_id||'/ref',e.batch_id,(i.payload->>'PriceFen')::bigint,'CNY',
+   case when e.source_kind='shop_product' then 'mi-shop' else 'reviewed' end,
+   i.captured_at,true,e.evidence_id
+   from catalog.evidence e join catalog.collection_items i using(batch_id,item_key)
+   where e.release_id=$1 and e.source_kind in ('binding','shop_product') and i.payload->>'PriceFen' is not null`, id); err != nil {
+			return err
 		}
 		if _, err = tx.Exec(ctx, "update catalog.catalog_versions set is_current=false where is_current"); err != nil {
 			return err

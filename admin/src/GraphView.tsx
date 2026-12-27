@@ -12,7 +12,7 @@ type Member = {
   status: string
   url: string
 }
-type Result = { model: string; sku?: string; brand?: string; spec: string; members: Member[] }
+type Result = { model: string; name?: string; sku?: string; brand?: string; kind?: string; url?: string; spec: string; members: Member[] }
 type Model = { model: string; id: string; name?: string; version?: number; sku?: string }
 type Release = { release_id: number; is_current: boolean; graph_status: string }
 const kinds: Record<string, string> = { property: '属性', action: '动作', event: '事件' }
@@ -187,6 +187,29 @@ function Explore({ data }: { data: Result }) {
             }}
           />
         </>
+      ) : data.members.length === 0 ? (
+        <div className="inspector" style={{ maxWidth: 520 }}>
+          <h3>{data.name || data.model}</h3>
+          <Tag color="cyan">{data.kind === 'shop_product' ? '独立商城商品' : '无接口声明'}</Tag>
+          {data.brand && (
+            <>
+              <small>品牌与型号</small>
+              <p>
+                {data.brand} · {data.sku || '待核实'}
+              </p>
+            </>
+          )}
+          <small>标识</small>
+          <p className="mono">{data.model}</p>
+          {data.url && (
+            <a href={data.url} target="_blank" rel="noreferrer">
+              查看商品来源 ↗
+            </a>
+          )}
+          <p style={{ marginTop: 12 }}>
+            <small>该商品未关联 MIoT 技术声明，已在目录与知识图谱中独立发布。</small>
+          </p>
+        </div>
       ) : (
         <Empty description="此规格没有所选类型的能力" />
       )}
@@ -213,7 +236,10 @@ function ModelPicker({ version }: { version: number }) {
           onChange={choose}
           options={models.map((m) => ({
             value: m.id,
-            label: m.model + '  ·  ' + (m.sku || 'V' + m.version) + '  ·  ' + m.id.slice(5, 13),
+            label:
+              (m.name ? m.name + '  ·  ' : '') +
+              m.model +
+              (m.sku ? '  ·  ' + m.sku : m.version ? '  ·  V' + m.version : ''),
           }))}
         />
       </div>
