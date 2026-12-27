@@ -21,6 +21,7 @@ type Binding struct {
 	ProtocolURL           string   `json:",omitempty"`
 }
 type Decision struct {
+	ShopBatch    string
 	Items        []Ref
 	Status, Note string
 	Binding      Binding
@@ -34,7 +35,8 @@ func validSource(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && len(raw) <= 1500 && !strings.ContainsAny(raw, " \t\r\n")
 }
 
-func (b Binding) valid() bool {
+func (b Binding) valid() bool { return b.validFields(true) }
+func (b Binding) validFields(requireSKU bool) bool {
 	if !b.Confirmed || !validSource(b.URL) {
 		return false
 	}
@@ -52,7 +54,11 @@ func (b Binding) valid() bool {
 		}
 		seen[key] = true
 	}
-	for _, v := range []string{b.Brand, b.Name, b.SKU} {
+	fields := []string{b.Brand, b.Name}
+	if requireSKU || b.SKU != "" {
+		fields = append(fields, b.SKU)
+	}
+	for _, v := range fields {
 		if v == "" || v != strings.TrimSpace(v) || len(v) > 180 || strings.ContainsAny(v, "\r\n\t") {
 			return false
 		}
@@ -64,7 +70,26 @@ func Review(ctx context.Context, db *pgxpool.Pool, d Decision) error {
 	if len(d.Items) < 1 || len(d.Items) > 150 || len(d.Note) > 1500 || strings.TrimSpace(d.Note) == "" || (d.Status != "approved" && d.Status != "rejected") {
 		return ErrDecision
 	}
+	if d.ShopBatch != "" && (d.Status != "approved" || len(d.Items) != 1 || !d.Binding.valid()) {
+		return ErrDecision
+	}
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if d.ShopBatch != "" {
+			// One immutable link per shop SKU. A failed device review rolls it back too.
+			link, _ := json.Marshal(d.Items[0])
+			tag, err := tx.Exec(ctx, `insert into catalog.collection_items
+ (batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,reviewed_at,review_note,content_hash)
+ select batch_id,'link','shop_link',$2,$3,now(),'approved',now(),$4,$5 from catalog.collection_items
+ where batch_id=$1 and item_kind='shop_product' and review_status='approved'
+ and exists(select 1 from catalog.collection_items where batch_id=$6 and item_kind='capability')
+ on conflict do nothing`, d.ShopBatch, link, d.Binding.URL, d.Note, hash(link), d.Items[0].Batch)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrConflict
+			}
+		}
 		for _, ref := range d.Items {
 			tag, err := tx.Exec(ctx, `update catalog.collection_items set review_status=$3,reviewed_at=now(),review_note=$4
     where batch_id=$1 and item_key=$2 and review_status='pending' and item_kind='device'`, ref.Batch, ref.Key, d.Status, d.Note)

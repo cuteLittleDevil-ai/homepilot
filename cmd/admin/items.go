@@ -32,9 +32,13 @@ func (s server) items(c *gin.Context) {
  $6='' or ($6='products' and b.item_key is not null and d.review_status='approved')
  or ($6='review' and (b.item_key is not null or d.review_status in ('rejected','revoked')))
  or (b.item_key is null and (($6='ready' and n>0) or ($6='missing' and n is null))))
+ union all
+ select p.batch_id,p.item_key,p.item_kind,p.review_status,p.captured_at,
+ null::text,null::jsonb,p.payload->'Quote'->>'category',p.payload,0,null::jsonb
+ from catalog.collection_items p where $6 in ('products','review') and `+unlinkedShop+`
  ), filtered as (
  select * from scoped where ($2='' or status=$2)
- and ($3='' or strpos(lower(concat_ws(' ',model,key,member->>'type',binding->>'Brand',binding->>'Name',binding->>'SKU',binding->>'Protocols')),lower($3))>0)
+ and ($3='' or strpos(lower(concat_ws(' ',model,key,batch,member->>'type',binding->>'Brand',binding->>'Name',binding->>'SKU',binding->>'Protocols')),lower($3))>0)
  and ($4='' or category=$4))
  select json_build_object('total',(select count(*) from filtered),
  'items',coalesce((select json_agg(t) from (select * from filtered order by capabilities desc,model,version desc,key,batch limit 15 offset $5)t),'[]'),

@@ -5,25 +5,63 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
 	"github.com/cuteLittleDevil-ai/homepilot/internal/mishop"
 	"github.com/gin-gonic/gin"
 )
 
-// The local store snapshot is read-only and separate from published facts.
-func shop(c *gin.Context) {
+const unlinkedShop = `p.item_kind='shop_product' and p.review_status='approved'
+ and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link')`
+
+func (s server) unlinked(c *gin.Context) {
+	s.query(c, `select coalesce(json_agg(json_build_object('batch',p.batch_id,'binding',p.payload-'Quote','goodsId',p.payload->'Quote'->'goodsId') order by p.reviewed_at desc),'[]')
+ from catalog.collection_items p where `+unlinkedShop)
+}
+
+func readShop() (mishop.Snapshot, error) {
+	var snapshot mishop.Snapshot
 	raw, err := os.ReadFile(filepath.Join(mishop.DefaultDir, "snapshot.json"))
 	if os.IsNotExist(err) {
-		c.JSON(200, gin.H{"items": []mishop.Item{}})
-		return
+		return mishop.Snapshot{Items: []mishop.Item{}}, nil
 	}
+	if err != nil {
+		return snapshot, err
+	}
+	err = json.Unmarshal(raw, &snapshot)
+	return snapshot, err
+}
+
+func (s server) shop(c *gin.Context) {
+	snapshot, err := readShop()
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	var snapshot mishop.Snapshot
-	if err := json.Unmarshal(raw, &snapshot); err != nil {
+	var admitted []int64
+	err = s.db.QueryRow(c.Request.Context(), `select coalesce(array_agg((payload->'Quote'->>'goodsId')::bigint),'{}') from catalog.collection_items where item_kind='shop_product' and review_status='approved'`).Scan(&admitted)
+	if err != nil {
 		fail(c, err)
 		return
 	}
-	c.JSON(200, snapshot)
+	c.JSON(200, gin.H{"items": snapshot.Items, "capturedAt": snapshot.Captured, "admitted": admitted})
+}
+
+func (s server) admitShop(c *gin.Context) {
+	var r catalog.ShopReview
+	if c.ShouldBindJSON(&r) != nil || r.GoodsID <= 0 || r.Digest == "" {
+		bad(c, "请检查商城编号和采集版本")
+		return
+	}
+	snapshot, err := readShop()
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	for _, item := range snapshot.Items {
+		if item.GoodsID == r.GoodsID {
+			reviewResult(c, catalog.AdmitShop(c.Request.Context(), s.db, r, item), 1)
+			return
+		}
+	}
+	reviewResult(c, catalog.ErrConflict, 0)
 }

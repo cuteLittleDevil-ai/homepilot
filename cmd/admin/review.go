@@ -13,6 +13,9 @@ func (s server) review(c *gin.Context) {
 		return
 	}
 	err := catalog.Review(c.Request.Context(), s.db, d)
+	reviewResult(c, err, len(d.Items))
+}
+func reviewResult(c *gin.Context, err error, n int) {
 	switch {
 	case errors.Is(err, catalog.ErrDecision):
 		bad(c, err.Error())
@@ -21,6 +24,6 @@ func (s server) review(c *gin.Context) {
 	case err != nil:
 		fail(c, err)
 	default:
-		c.JSON(200, gin.H{"updated": len(d.Items)})
+		c.JSON(200, gin.H{"updated": n})
 	}
 }

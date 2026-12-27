@@ -58,7 +58,9 @@ func (s server) routes(addr string) http.Handler {
 	r.GET("/", func(c *gin.Context) { c.File("admin/dist/index.html") })
 	r.Static("/assets", "admin/dist/assets")
 	r.GET("/api/overview", s.overview)
-	r.GET("/api/mi-shop", shop)
+	r.GET("/api/mi-shop", s.shop)
+	r.POST("/api/mi-shop/review", s.admitShop)
+	r.GET("/api/mi-shop/unlinked", s.unlinked)
 	r.POST("/api/review", s.review)
 	r.GET("/api/preview", s.preview)
 	r.POST("/api/publish", s.publish)
@@ -94,6 +96,7 @@ func (s server) overview(c *gin.Context) {
  from catalog.collection_items d left join catalog.collection_items b
  on b.batch_id=d.batch_id and b.item_key='cn/'||d.item_key and b.item_kind='binding' and b.review_status='approved'
  where d.item_kind='device'
+ union all select p.batch_id,p.review_status,p.captured_at,p.payload->'Quote'->>'category',p.payload from catalog.collection_items p where `+unlinkedShop+`
  ), products as (
  select * from devices where binding is not null and review_status='approved'
  )
