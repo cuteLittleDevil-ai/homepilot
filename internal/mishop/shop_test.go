@@ -61,3 +61,17 @@ func TestProtocolEvidence(t *testing.T) {
 		t.Fatal(imgs)
 	}
 }
+
+func TestShopCategory(t *testing.T) {
+	for name, want := range map[string]string{
+		"小米门窗传感器 2": "magnet-sensor", "米家蓝牙温湿度计": "temperature-humidity-sensor",
+		"小米智能门锁": "lock", "小米智能摄像机": "camera", "米家智能窗帘": "curtain",
+		"米家空气净化器": "air-purifier", "米家加湿器": "humidifier",
+		"米家扫拖机器人": "vacuum", "米家净水器": "water-purifier", "米家电饭煲": "cooker",
+		"未知型号": "other",
+	} {
+		if got := category(name); got != want {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
+	}
+}

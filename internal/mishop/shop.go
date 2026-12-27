@@ -106,7 +106,14 @@ func fen(raw json.RawMessage) (*int64, error) {
 }
 
 func category(name string) string {
-	for _, pair := range [][2]string{{"人在传感器", "occupancy-sensor"}, {"人体存在", "occupancy-sensor"}, {"人体传感器", "motion-sensor"}, {"网关", "gateway"}, {"开关", "switch"}, {"吸顶灯", "light"}, {"台灯", "light"}, {"灯泡", "light"}, {"夜灯", "night-light"}, {"插座", "outlet"}} {
+	for _, pair := range [][2]string{
+		{"人在传感器", "occupancy-sensor"}, {"人体存在", "occupancy-sensor"}, {"人体传感器", "motion-sensor"}, {"网关", "gateway"}, {"开关", "switch"}, {"吸顶灯", "light"}, {"台灯", "light"}, {"灯泡", "light"}, {"夜灯", "night-light"}, {"插座", "outlet"},
+		{"门窗传感器", "magnet-sensor"}, {"温湿度计", "temperature-humidity-sensor"},
+		{"智能门锁", "lock"}, {"摄像机", "camera"}, {"智能窗帘", "curtain"},
+		{"空气净化器", "air-purifier"}, {"加湿器", "humidifier"},
+		{"扫拖机器人", "vacuum"}, {"净水器", "water-purifier"}, {"电饭煲", "cooker"},
+		{"空调", "air-conditioner"}, {"冰箱", "fridge"}, {"洗衣机", "washer"},
+	} {
 		if strings.Contains(name, pair[0]) {
 			return pair[1]
 		}

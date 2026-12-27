@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,5 +50,43 @@ func TestCollectorSnapshot(t *testing.T) {
 	}
 	if now, err := os.ReadFile(path); err != nil || string(now) != string(previous) {
 		t.Fatal("previous snapshot changed")
+	}
+}
+
+func TestDefaultCollectionStopsAfterWholeProduct(t *testing.T) {
+	for _, keywords := range []string{"", "开关"} {
+		t.Run("keywords="+keywords, func(t *testing.T) {
+			dir := t.TempDir()
+			calls := 0
+			fetch := func(_ context.Context, endpoint, _ string) ([]byte, error) {
+				u, _ := url.Parse(endpoint)
+				if u.Path == "/search/index" {
+					k := u.Query().Get("query")
+					var products []string
+					for id := 1; id <= 3; id++ {
+						products = append(products, fmt.Sprintf(`{"product_id":"%d","commodity_list":[{"name":%q}]}`, id, k))
+					}
+					return []byte(`__jp0({"code":200,"data":{"pc_list":[` + strings.Join(products, ",") + `]}});`), nil
+				}
+				calls++
+				var goods []string
+				for i := 0; i < 51; i++ {
+					goods = append(goods, fmt.Sprintf(`{"goods_info":{"product_id":%d,"goods_id":%d,"name":"智能开关","price":"10"}}`, calls, calls*100+i))
+				}
+				return []byte(fmt.Sprintf(`{"code":200,"data":{"product_info":{"product_id":%d,"name":"智能开关"},"goods_list":[%s]}}`, calls, strings.Join(goods, ","))), nil
+			}
+			if err := collect(t.Context(), options{out: dir, keywords: keywords, limit: 3}, fetch); err != nil {
+				t.Fatal(err)
+			}
+			want := 2
+			if keywords != "" {
+				want = 3
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "snapshot.json"))
+			var s mishop.Snapshot
+			if err != nil || json.Unmarshal(b, &s) != nil || calls != want || len(s.Items) != 51*want {
+				t.Fatalf("calls=%d items=%d err=%v", calls, len(s.Items), err)
+			}
+		})
 	}
 }

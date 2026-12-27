@@ -20,7 +20,7 @@ import (
 	"github.com/cuteLittleDevil-ai/homepilot/internal/mishop"
 )
 
-const defaults = "智能开关,吸顶灯,人体传感器,人在传感器,中枢网关"
+const defaults = "智能开关,吸顶灯,人体传感器,人在传感器,中枢网关,智能插座,门窗传感器,温湿度计,智能门锁,智能摄像机,智能窗帘,台灯,夜灯,空气净化器,加湿器,扫拖机器人,净水器,电饭煲,空调,冰箱,洗衣机"
 
 type options struct {
 	ocr                bool
@@ -83,6 +83,7 @@ func collect(ctx context.Context, o options, fetch fetcher) error {
 	if strings.TrimSpace(o.out) == "" || o.limit < 1 || o.limit > 20 || (o.ids != "" && o.keywords != "") {
 		return fmt.Errorf("check -out, -limit (1-20), and choose either -ids or -keywords")
 	}
+	defaultSearch := o.ids == "" && o.keywords == ""
 	var ids []int64
 	terms := map[int64]string{}
 	add := func(id int64, k string) {
@@ -132,6 +133,7 @@ func collect(ctx context.Context, o options, fetch fetcher) error {
 	var snapshot mishop.Snapshot
 	seen := map[int64]mishop.Item{}
 	priced := 0
+	products := 0
 	for _, id := range ids {
 		raw, err := fetch(ctx, mishop.SourceURL(id), mishop.BuyURL(id))
 		if err != nil {
@@ -167,6 +169,11 @@ func collect(ctx context.Context, o options, fetch fetcher) error {
 			snapshot.Items = append(snapshot.Items, item)
 		}
 		fmt.Printf("product_id=%d variants=%d\n", id, len(items))
+		products++
+		// Keep all variants of the last product together.
+		if defaultSearch && len(snapshot.Items) >= 100 {
+			break
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -183,7 +190,7 @@ func collect(ctx context.Context, o options, fetch fetcher) error {
 	if err := write(path, data); err != nil {
 		return err
 	}
-	fmt.Printf("products=%d variants=%d priced=%d snapshot=%s\n", len(ids), len(snapshot.Items), priced, path)
+	fmt.Printf("products=%d variants=%d priced=%d snapshot=%s\n", products, len(snapshot.Items), priced, path)
 	return nil
 }
 
