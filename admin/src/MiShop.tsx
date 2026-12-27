@@ -1,16 +1,18 @@
+import {Review} from './Review'
 import {useState} from 'react'
 import {Alert,Button,Drawer,Empty,Input,Select,Spin,Table,Tag} from 'antd'
 import {SearchOutlined} from '@ant-design/icons'
 import {categoryName} from './categories'
 import {date,fmt,useData} from './api'
 
-type Item={
+export type Item={
+  sha256:string,
   name:string,family:string,category:string,goodsId:number,storeSku:number,
   priceFen:number|null,marketPriceFen:number|null,onSale:boolean|null,stock:boolean|null,
   url:string,imageUrl?:string,capturedAt:string,protocolHints?:string[],
   evidence?:{kind:string,text:string,url:string}[]
 }
-export type Snapshot={items:Item[],capturedAt?:string}
+export type Snapshot={admitted?:number[],items:Item[],capturedAt?:string}
 const money=(n:number|null)=>n==null?'暂无报价':'¥'+(n/100).toLocaleString('zh-CN',{minimumFractionDigits:2})
 function external(url:string,text:string){
   return /^https:\/\//.test(url)?<a href={url} target="_blank" rel="noreferrer">{text} ↗</a>:null
@@ -33,7 +35,7 @@ function Hints({item}:{item:Item}){
  return <>{labels.map(h=><Tag color="cyan" key={h}>{h}</Tag>)}{gateway&&<Tag color="gold">网关提示</Tag>}</>
 }
 
-export function MiShop({rev}:{rev:number}){
+export function MiShop({rev,onAdmit}:{rev:number,onAdmit?:()=>void}){
  const {data,error}=useData<Snapshot>('mi-shop',rev)
  const [q,search]=useState(''),[category,select]=useState(''),[row,show]=useState<Item>()
  if(error)return <Alert type="error" title={error}/>
@@ -41,6 +43,7 @@ export function MiShop({rev}:{rev:number}){
  if(!data.items?.length)return <section className="panel"><Empty description="暂无商城报价。请在项目根目录执行 make collect-mi 后刷新。"/></section>
  const categories=[...new Set(data.items.map(x=>x.category))]
  const items=data.items.filter(x=>(!category||x.category===category)&&[x.name,x.family,x.goodsId,x.storeSku].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+ const action=(item:Item)=>data.admitted?.includes(item.goodsId)?<Tag color="green">已入库</Tag>:onAdmit?<Review item={item} done={()=>{show(undefined);onAdmit()}}/>:null
  return <section className="panel">
   <div className="toolbar">
    <Input allowClear prefix={<SearchOutlined/>} placeholder="搜索商品名称或商城编号" value={q} onChange={e=>search(e.target.value)}/>
@@ -52,10 +55,10 @@ export function MiShop({rev}:{rev:number}){
    {title:'商城售价',width:138,sorter:(a,b)=>(a.priceFen??Infinity)-(b.priceFen??Infinity),render:(_,x)=><><b style={{color:'#087e78'}}>{money(x.priceFen)}</b>{x.marketPriceFen!=null&&x.priceFen!=null&&x.marketPriceFen>x.priceFen&&<div><small><del>{money(x.marketPriceFen)}</del></small></div>}</>},
    {title:'协议线索',width:190,render:(_,x)=><Hints item={x}/>},
    {title:'库存提示',width:104,render:(_,x)=>x.onSale===false?'未在售':x.stock==null?'未知':x.stock?'有货':'暂无库存'},
-   {title:'操作',width:144,render:(_,x)=><><Button type="link" onClick={()=>show(x)}>详情</Button>{external(x.url,'商城')}</>}
+   {title:'操作',width:onAdmit?248:220,render:(_,x)=><>{action(x)}<Button type="link" onClick={()=>show(x)}>详情</Button>{external(x.url,'商城')}</>}
   ]}/>
   <small>商城编号不能替代国行零售型号。报价与协议线索仅供审核参考，不自动发布。</small>
-  <Drawer title="商城规格与来源" size={520} open={!!row} onClose={()=>show(undefined)}>
+  <Drawer title="商城规格与来源" size={520} footer={row&&onAdmit?action(row):null} open={!!row} onClose={()=>show(undefined)}>
    {row&&<>
     <h3>{row.name}</h3>
     <p>{row.family} · {categoryName(row.category)}</p>

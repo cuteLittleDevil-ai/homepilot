@@ -89,7 +89,7 @@ function Dashboard({ rev }: { rev: number }) {
         </section>
         <section className="panel">
           <h3>商品审核进度</h3>
-          {!d.total ? <Empty description="国行商品关联后才计入审核进度" /> : <>
+          {!d.total ? <Empty description="商品审核入库后计入进度" /> : <>
           <div className="rate">
             {d.total ? ((1 - d.pending / d.total) * 100).toFixed(1) : 0}% <small>已处理</small>
           </div>
@@ -119,6 +119,19 @@ function Dashboard({ rev }: { rev: number }) {
     </>
   )
 }
+function ReviewCenter({rev}:{rev:number}) {
+  const [version, update] = useState(0)
+  return (
+      <Tabs items={[
+        { key: 'shop', label: '商城候选', children: <>
+          <div className="toolbar"><small>核对商品后可直接入库，技术型号可稍后关联。协议与网关线索需单独核实。</small>
+            <Button href="#technical">从技术资料关联商品</Button></div>
+          <MiShop rev={rev+version} onAdmit={()=>update(v=>v+1)} />
+        </> },
+        { key: 'products', label: '商品审核', children: <Devices key={rev+version} rev={rev+version} review /> },
+      ]} />
+    )
+}
 const pages = [
   {
     id: 'home',
@@ -146,16 +159,7 @@ const pages = [
     title: '审核中心',
     icon: AuditOutlined,
     hint: '核实国行商品、参考价与通信协议。接口声明仅供参考。',
-    view: (rev: number) => (
-      <Tabs items={[
-        { key: 'shop', label: '商城候选', children: <>
-          <div className="toolbar"><small>先核对商城报价与协议线索，再从技术资料关联国行型号。关联后可在「商品审核」处理。</small>
-            <Button href="#technical">从技术资料关联商品</Button></div>
-          <MiShop rev={rev} />
-        </> },
-        { key: 'products', label: '商品审核', children: <Devices key={rev} rev={rev} review /> },
-      ]} />
-    ),
+    view: (rev: number) => <ReviewCenter rev={rev} />,
   },
   {
     id: 'technical',

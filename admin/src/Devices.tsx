@@ -8,7 +8,7 @@ import {SearchOutlined} from '@ant-design/icons'
 import {date,fmt,useData} from './api'
 
 type Member={memberKind:string,siid:number,iid:number,service:string,type:string,description?:string,access?:string[],format?:string}
-type Product={Brand:string,Name:string,SKU:string,URL:string,PriceFen?:number,PriceURL?:string,Protocols?:string[],ProtocolURL?:string}
+export type Product={Quote?:{goodsId:number},Brand:string,Name:string,SKU:string,URL:string,PriceFen?:number,PriceURL?:string,Protocols?:string[],ProtocolURL?:string}
 export type Row={binding:Product|null,batch:string,key:string,kind:string,status:string,captured:string,model:string,version:number,category:string,capabilities:number,member:Member|null}
 type Fact<T>={payload:T,item_key:string,review_status:string,source_url:string,review_note?:string,captured_at:string,content_hash:string}
 type Detail={hints:Record<string,string>,binding?:Product,device:Fact<{model:string,type:string,version:number}>,members:Fact<Member>[],history:{batch:string,captured:string,status:string,payload:unknown}[]}
@@ -55,6 +55,21 @@ function Facts({row,rev}:{row:Row,rev:number}){
  </>
 }
 
+function ShopFacts({row}:{row:Row}){
+ const b=row.binding!
+ return <>
+ <div className="row"><b>{categoryName(row.category)} · {b.Brand}</b>{statusTag(row.status)}</div>
+ <h3>{b.Name}</h3>
+ <p>商城编号　{b.Quote?.goodsId}　<a href={b.URL} target="_blank" rel="noreferrer">商品来源 ↗</a></p>
+ <p>国行零售型号　{b.SKU||'待核实'}</p>
+ <p>参考价　<Price product={b}/>　{b.PriceURL&&<a href={b.PriceURL} target="_blank" rel="noreferrer">价格来源 ↗</a>}</p>
+ <p>支持协议　<Protocols product={b}/>　{b.ProtocolURL&&<a href={b.ProtocolURL} target="_blank" rel="noreferrer">协议来源 ↗</a>}</p>
+ <p>采集于 {date(row.captured)}</p>
+ <Alert type="info" title="尚未关联技术型号，暂不参与发布。" description="打开有接口明细的技术资料，点击「关联国行商品」，再选中此商城商品。"/>
+ <p><Button href="#technical">去关联技术资料</Button></p>
+ </>
+}
+
 export function Devices({rev,review=false,technical=false}:{rev:number,review?:boolean,technical?:boolean}){
  const [q,search]=useState(''),[category,filter]=useState(''),[status,setStatus]=useState('')
  const [page,go]=useState(1),[row,show]=useState<Row>()
@@ -71,7 +86,7 @@ export function Devices({rev,review=false,technical=false}:{rev:number,review?:b
   {title:'采集日期',width:124,render:(_,x)=><small>{date(x.captured).split(' ')[0]}</small>},
  ]:[
   {title:'商品类别',width:140,render:(_,x)=><b title={x.category}>{categoryName(x.category)}</b>},
-  {title:'商品 / 型号',render:(_,x)=><>{x.binding&&<div><b>{x.binding.Name}</b> · {x.binding.SKU}</div>}<small>{x.model} · V{x.version}</small></>},
+  {title:'商品 / 型号',render:(_,x)=><>{x.binding&&<div><b>{x.binding.Name}</b>{x.binding.SKU&&' · '+x.binding.SKU}</div>}<small>{x.kind==='shop_product'?'商城 '+x.binding?.Quote?.goodsId+' · 未关联技术型号':x.model+' · V'+x.version}</small></>},
   {title:'参考价',width:110,render:(_,x)=><Price product={x.binding}/>},
   {title:'支持协议',width:148,render:(_,x)=><Protocols product={x.binding}/>},
   {title:'商品审核',width:106,render:(_,x)=>statusTag(x.status)},
@@ -92,6 +107,6 @@ export function Devices({rev,review=false,technical=false}:{rev:number,review?:b
  columns={columns}/>}
  <Drawer title={technical?'技术资料详情':'商品详情'} size={710} open={!!row} onClose={()=>show(undefined)}
  footer={(technical||review)&&row?.status==='pending'&&row.capabilities>0?<Review link={technical} rows={[row]} done={()=>{show(undefined);reset();update(v=>v+1)}}/>:null}>
- {row&&<Facts row={row} rev={rev+version}/>}</Drawer>
+ {row?.kind==='shop_product'?<ShopFacts row={row}/>:row&&<Facts row={row} rev={rev+version}/>}</Drawer>
  </section>
 }
