@@ -14,7 +14,7 @@ const unlinkedShop = `p.item_kind='shop_product' and p.review_status='approved'
  and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link')`
 
 func (s server) unlinked(c *gin.Context) {
-	s.query(c, `select coalesce(json_agg(json_build_object('batch',p.batch_id,'binding',p.payload-'Quote','goodsId',p.payload->'Quote'->'goodsId') order by p.reviewed_at desc),'[]')
+	s.query(c, `select coalesce(json_agg(json_build_object('batch',p.batch_id,'binding',p.payload-'Quote','goodsId',p.payload->'Quote'->'goodsId','category',p.payload->'Quote'->'category') order by p.reviewed_at desc),'[]')
  from catalog.collection_items p where `+unlinkedShop)
 }
 

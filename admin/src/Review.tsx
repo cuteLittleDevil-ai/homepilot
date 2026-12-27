@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useEffect,useMemo,useState} from 'react'
 import {App,Button,Checkbox,Form,Input,Modal,Select} from 'antd'
 import type {Row,Product} from './Devices'
 import {categoryName} from './categories'
@@ -18,13 +18,33 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
  const [form]=Form.useForm()
  const price=Form.useWatch('price',form)
  const chosen=Form.useWatch(['binding','protocols'],form)
- const existing=useData<Existing[]>(link&&approving?'mi-shop/unlinked':'')
+ const existing=useData<(Existing & {category?:string})[]>(link&&approving?'mi-shop/unlinked':'')
+ const row=rows[0]
+ const ranked=useMemo(()=>{
+  if(!row || !existing.data)return []
+  const clean=(s:string)=>s.toLowerCase().replace(/小米|米家|xiaomi|mijia|\s|[-_（）()]/g,'')
+  const target=clean(row.model)
+   return existing.data.map(x=>{
+   const name=clean(x.binding.Name)
+   const tokens=target.match(/[a-z0-9]+|[\u4e00-\u9fff]{2,}/g)||[]
+   const overlap=tokens.filter(t=>name.includes(t)).reduce((n,t)=>n+t.length,0)
+   const exact=target===name?100:0
+   const categoryMatch=x.category===row.category?12:0
+   return {...x,score:exact+overlap+categoryMatch}
+  }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.binding.Name.localeCompare(b.binding.Name,'zh-CN')).slice(0,5)
+ },[row,existing.data])
  const initial=item?{
    price:item.priceFen==null?undefined:(item.priceFen/100).toFixed(2),
    binding:{name:item.name,brand:item.name.match(/^(小米|米家)/)?.[0],url:item.url,
      priceURL:item.priceFen==null?undefined:item.url},
    note:'已核对小米商城商品规格及来源'
  }:undefined
+ useEffect(()=>{
+  if(link && approving && ranked.length && !form.getFieldValue('shopBatch')){
+   const best=ranked[0]
+   if(best.score>=12)selectProduct(best.batch)
+  }
+ },[link,approving,ranked])
  const selectProduct=(batch?:string)=>{
   const b=existing.data?.find(x=>x.batch===batch)?.binding
   form.setFieldsValue({price:b?.PriceFen==null?'':(b.PriceFen/100).toFixed(2),
@@ -47,7 +67,6 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
    set('');done()
   }catch(e){message.error((e as Error).message)}finally{wait(false)}
  }
- const row=rows[0]
  return <>
  <Button disabled={!row&&!item} type="primary" onClick={()=>set('approved')}>{item?'审核入库':link?'关联国行商品':'审核商品'}</Button>
  {!item&&!link&&<Button disabled={!row} danger onClick={()=>set('rejected')}>拒绝</Button>}
@@ -56,7 +75,7 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
  {item&&<p>{categoryName(item.category)} · 商城编号 {item.goodsId}　<a href={item.url} target="_blank" rel="noreferrer">核对商城原页 ↗</a><br/><small>入库后可补关联 MIoT，未关联前不参与发布。确认后无法在界面撤销。</small></p>}
  {link&&existing.error&&<p>{existing.error}</p>}
  {link&&!!existing.data?.length&&<Form.Item name="shopBatch" label="关联已入库商城商品（可选）">
- <Select allowClear showSearch={{optionFilterProp:'label'}} placeholder="搜索名称或商城编号，留空新建商品" options={existing.data.map(x=>({value:x.batch,label:x.binding.Name+' · '+x.goodsId}))} onChange={selectProduct}/>
+ <Select allowClear showSearch={{optionFilterProp:'label'}} placeholder="搜索名称或商城编号，留空新建商品" options={(ranked.length?ranked:existing.data).map(x=>({value:x.batch,label:(x===ranked[0]?'建议 · ':'')+x.binding.Name+' · '+x.goodsId}))} onChange={selectProduct}/>
  </Form.Item>}
  {row&&<p><b>{categoryName(row.category)}</b>　{row.model} · V{row.version}</p>}
  {approving&&<>
