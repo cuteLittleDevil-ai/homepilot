@@ -1,12 +1,12 @@
 import { lazy, Suspense } from 'react'
 const GraphView = lazy(() => import('./GraphView'))
-import { MiShop } from './MiShop'
+import { MiShop, hasClue, type Snapshot } from './MiShop'
 import { Releases } from './Releases'
 import { categoryName } from './categories'
 import { Devices } from './Devices'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect } from 'react'
-import { App, ConfigProvider, Button, Alert, Spin, Empty } from 'antd'
+import { App, ConfigProvider, Button, Alert, Spin, Empty, Tabs, Segmented } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import {
   AppstoreOutlined,
@@ -32,21 +32,36 @@ type Overview = {
   rejected: number
   total: number
   captured: string
-  current: number
   classes: { name: string; n: number }[] | null
+  current: number
 }
 function Dashboard({ rev }: { rev: number }) {
   const { data: d, error } = useData<Overview>('overview', rev)
+  const shop = useData<Snapshot>('mi-shop', rev)
+  const items = shop.data?.items ?? []
+  const counts = new Map<string, number>()
+  for (const x of items) counts.set(x.category, (counts.get(x.category) ?? 0) + 1)
+  const [distribution, setDistribution] = useState('商城候选')
+  const categories = distribution === '国行商品'
+    ? (d?.classes ?? []).map(({name,n}) => [name,n] as const)
+    : [...counts].sort((a,b) => b[1]-a[1]).slice(0,7)
   if (error) return <Alert type="error" title={error} />
   if (!d) return <Spin />
   const stats = [
     ['国行商品', d.products, DatabaseOutlined],
-    ['有参考价', d.priced, ClusterOutlined],
-    ['已知协议', d.withProtocols, ControlOutlined],
-    ['待审核商品', d.pending, AuditOutlined],
+    ['已核实参考价', d.priced, ClusterOutlined],
+    ['已核实协议', d.withProtocols, ControlOutlined],
+    ['国行商品待审', d.pending, AuditOutlined],
   ] as const
   return (
     <>
+      {shop.error ? <Alert type="error" title={shop.error} /> : !shop.data ? <Spin /> :
+        <section className="panel source shop-summary">
+          <ShoppingOutlined />
+          <b>商城候选 · {fmt(items.length)} 个规格</b>
+          <small>{counts.size} 个品类　{items.filter(x=>x.priceFen!=null).length} 个有报价　{items.filter(hasClue).length} 个有协议或网关线索</small>
+          <Button type="primary" href="#review">去审核中心核对</Button>
+        </section>}
       <div className="stats">
         {stats.map(([title, n, Icon]) => (
           <div className="panel stat" key={title}>
@@ -59,21 +74,22 @@ function Dashboard({ rev }: { rev: number }) {
       <div className="dash">
         <section className="panel">
           <h3>
-            商品品类分布 <small>数量前 7 的品类</small>
+            品类分布 <small>数量前 7</small>
           </h3>
-          {d.classes?.map((x) => (
-            <div className="bar" key={x.name}>
-              <span>{categoryName(x.name)}</span>
+          <Segmented options={['商城候选', '国行商品']} value={distribution} onChange={setDistribution} />
+          {categories.length ? categories.map(([name,n]) => (
+            <div className="bar" key={name}>
+              <span>{categoryName(name)}</span>
               <div>
-                <i style={{ width: (x.n * 100) / d.classes![0].n + '%' }} />
+                <i style={{ width: (n * 100) / categories[0][1] + '%' }} />
               </div>
-              <b>{fmt(x.n)}</b>
+              <b>{fmt(n)}</b>
             </div>
-          )) ?? <Empty description="暂无已核实的国行商品"><Button href="#mi-shop">查看商城报价</Button></Empty>}
+          )) : <Empty description={distribution === '商城候选' ? '暂无商城候选' : '暂无已核实的国行商品'} />}
         </section>
         <section className="panel">
           <h3>商品审核进度</h3>
-          {!d.total ? <Empty description="暂无商品审核记录" /> : <>
+          {!d.total ? <Empty description="国行商品关联后才计入审核进度" /> : <>
           <div className="rate">
             {d.total ? ((1 - d.pending / d.total) * 100).toFixed(1) : 0}% <small>已处理</small>
           </div>
@@ -108,7 +124,7 @@ const pages = [
     id: 'home',
     title: '工作台',
     icon: AppstoreOutlined,
-    hint: '查看国行商品、参考价和协议的核实情况',
+    hint: '商城候选按规格统计，国行商品、参考价和已知协议按核实结果统计。',
     view: (rev: number) => <Dashboard rev={rev} />,
   },
   {
@@ -130,7 +146,16 @@ const pages = [
     title: '审核中心',
     icon: AuditOutlined,
     hint: '核实国行商品、参考价与通信协议。接口声明仅供参考。',
-    view: (rev: number) => <Devices key={rev} rev={rev} review />,
+    view: (rev: number) => (
+      <Tabs items={[
+        { key: 'shop', label: '商城候选', children: <>
+          <div className="toolbar"><small>先核对商城报价与协议线索，再从技术资料关联国行型号。关联后可在「商品审核」处理。</small>
+            <Button href="#technical">从技术资料关联商品</Button></div>
+          <MiShop rev={rev} />
+        </> },
+        { key: 'products', label: '商品审核', children: <Devices key={rev} rev={rev} review /> },
+      ]} />
+    ),
   },
   {
     id: 'technical',

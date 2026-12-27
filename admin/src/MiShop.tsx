@@ -10,17 +10,25 @@ type Item={
   url:string,imageUrl?:string,capturedAt:string,protocolHints?:string[],
   evidence?:{kind:string,text:string,url:string}[]
 }
-type Snapshot={items:Item[],capturedAt?:string}
+export type Snapshot={items:Item[],capturedAt?:string}
 const money=(n:number|null)=>n==null?'暂无报价':'¥'+(n/100).toLocaleString('zh-CN',{minimumFractionDigits:2})
 function external(url:string,text:string){
   return /^https:\/\//.test(url)?<a href={url} target="_blank" rel="noreferrer">{text} ↗</a>:null
 }
 
-function Hints({item}:{item:Item}){
+function clues(item:Item){
  const params=item.evidence?.find(e=>e.kind==='参数图')
  const matches=params?.text.match(/低功耗蓝牙[（( ]*mesh[）)]?|蓝牙[ ]*mesh|蓝牙|bluetooth[ ]*mesh|bluetooth|wi[-‐‑ ]?fi|zigbee|matter|thread/gi)
  const labels=[...new Set([...(item.protocolHints||[]),...(matches||[])])]
  const gateway=item.evidence?.some(e=>e.kind==='网关要求')
+ return {labels,gateway}
+}
+export function hasClue(item:Item){
+ const {labels,gateway}=clues(item)
+ return labels.length>0||gateway
+}
+function Hints({item}:{item:Item}){
+ const {labels,gateway}=clues(item)
  if(!labels.length&&!gateway)return <small>待核实</small>
  return <>{labels.map(h=><Tag color="cyan" key={h}>{h}</Tag>)}{gateway&&<Tag color="gold">网关提示</Tag>}</>
 }
