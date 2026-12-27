@@ -28,7 +28,7 @@ func Catalog(raw []byte) ([]Device, error) {
 		if d.Status != "released" {
 			continue
 		}
-		if strings.TrimSpace(d.Model) == "" || !validType(d.Type, "device") || d.Timestamp <= 0 || d.Version <= 0 {
+		if strings.TrimSpace(d.Model) == "" || !ValidType(d.Type, "device") || d.Timestamp <= 0 || d.Version <= 0 {
 			return nil, fmt.Errorf("invalid released entry: %q", d.Type)
 		}
 		if prev, ok := seen[d.Type]; ok {
@@ -49,7 +49,7 @@ func Catalog(raw []byte) ([]Device, error) {
 	return result, nil
 }
 
-func validType(urn, kind string) bool {
+func ValidType(urn, kind string) bool {
 	rest, ok := strings.CutPrefix(urn, "urn:miot-spec-v2:"+kind+":")
 	if !ok && kind != "device" {
 		rest, ok = strings.CutPrefix(urn, "urn:xiaomi-spec:"+kind+":")
@@ -91,7 +91,7 @@ func ParseSpec(raw []byte, urn string) ([]Edge, error) {
 	var edges []Edge
 	services := map[int]bool{}
 	for _, s := range spec.Services {
-		if s.IID <= 0 || services[s.IID] || !validType(s.Type, "service") {
+		if s.IID <= 0 || services[s.IID] || !ValidType(s.Type, "service") {
 			return nil, fmt.Errorf("invalid or repeated service %d", s.IID)
 		}
 		services[s.IID] = true
@@ -101,7 +101,7 @@ func ParseSpec(raw []byte, urn string) ([]Edge, error) {
 		}{{"property", s.Properties}, {"event", s.Events}, {"action", s.Actions}} {
 			seen := map[int]bool{}
 			for _, m := range group.items {
-				if m.IID <= 0 || seen[m.IID] || !validType(m.Type, group.kind) {
+				if m.IID <= 0 || seen[m.IID] || !ValidType(m.Type, group.kind) {
 					return nil, fmt.Errorf("invalid or repeated %s %d/%d", group.kind, s.IID, m.IID)
 				}
 				seen[m.IID] = true

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"strconv"
@@ -11,7 +12,8 @@ func bad(c *gin.Context, message string) { c.JSON(http.StatusBadRequest, gin.H{"
 func (s server) items(c *gin.Context) {
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
 	kind, status := c.DefaultQuery("kind", "device"), c.Query("status")
-	if err != nil || page < 1 || page > 100000 || (kind != "device" && kind != "capability") || len(c.Query("q")) > 180 {
+	queue := c.Query("queue")
+	if (queue != "" && (kind != "device" || (queue != "ready" && queue != "missing"))) || err != nil || page < 1 || page > 100000 || (kind != "device" && kind != "capability") || len(c.Query("q")) > 180 {
 		bad(c, "无效的筛选条件")
 		return
 	}
@@ -19,24 +21,33 @@ func (s server) items(c *gin.Context) {
  filtered AS (
  select i.batch_id batch,i.item_key key,i.item_kind kind,i.review_status status,i.captured_at captured,
  d.payload->>'model' model,d.payload->'version' version,split_part(d.item_key,':',4) category,
- coalesce(n,0) capabilities,CASE WHEN i.item_kind='capability' THEN i.payload END member
+ b.payload as binding,coalesce(n,0) capabilities,CASE WHEN i.item_kind='capability' THEN i.payload END member
  from catalog.collection_items i
  join catalog.collection_items d on i.batch_id=d.batch_id and d.item_kind='device'
+ left join catalog.collection_items b on b.batch_id=d.batch_id and b.item_key='cn/'||d.item_key
+ and b.item_kind='binding' and b.review_status='approved'
  left join counts on i.batch_id=counts.batch_id
  where i.item_kind=$1 and ($2='' or i.review_status=$2)
- and ($3='' or strpos(lower((d.payload->>'model')||' '||i.item_key||' '||coalesce(i.payload->>'type','')),lower($3))>0)
+ and ($3='' or strpos(lower((d.payload->>'model')||' '||i.item_key||' '||coalesce(i.payload->>'type','')||' '||coalesce(b.payload->>'Name','')||' '||coalesce(b.payload->>'SKU','')||' '||coalesce(b.payload->>'Protocols','')),lower($3))>0)
+ and ($6='' or ($6='ready' and n>0) or ($6='missing' and n is null))
  and ($4='' or split_part(d.item_key,':',4)=$4))
  select json_build_object('total',(select count(*) from filtered),
  'items',coalesce((select json_agg(t) from (select * from filtered order by capabilities desc,model,version desc,key,batch limit 15 offset $5)t),'[]'),
- 'categories',(select json_agg(name order by name) from (select distinct split_part(item_key,':',4) name from catalog.collection_items where item_kind='device')x))`,
-		kind, status, c.Query("q"), c.Query("category"), (page-1)*15)
+ 'categories',(select json_agg(name order by name) from (select distinct split_part(item_key,':',4) name from catalog.collection_items d left join counts using(batch_id) where item_kind='device'
+ and ($6='' or ($6='ready' and n>0) or ($6='missing' and n is null)))x))`,
+		kind, status, c.Query("q"), c.Query("category"), (page-1)*15, queue)
 }
 
 func (s server) detail(c *gin.Context) {
-	s.query(c, `select json_build_object('device',d,'binding',(select payload from catalog.collection_items where batch_id=d.batch_id and item_kind='binding'),'members',coalesce((
+	hints, err := catalog.TechnicalHints(c.Request.Context(), s.db, c.Param("batch"))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	s.query(c, `select json_build_object('hints',$2::jsonb,'device',d,'binding',(select payload from catalog.collection_items where batch_id=d.batch_id and item_kind='binding'),'members',coalesce((
  select json_agg(i order by (payload->>'siid')::int,payload->>'memberKind',(payload->>'iid')::int)
  from catalog.collection_items i where batch_id=d.batch_id and item_kind='capability'),'[]'),
  'history',coalesce((select json_agg(json_build_object('captured',p.captured_at,'status',p.review_status,'batch',p.batch_id,'payload',p.payload) order by p.captured_at desc)
  from catalog.collection_items p where p.item_key=d.item_key and p.batch_id<>d.batch_id and p.item_kind='device'),'[]'))
- from catalog.collection_items d where batch_id=$1 and item_kind='device'`, c.Param("batch"))
+ from catalog.collection_items d where batch_id=$1 and item_kind='device'`, c.Param("batch"), hints)
 }

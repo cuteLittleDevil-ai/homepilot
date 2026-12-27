@@ -14,26 +14,33 @@ type Preview struct {
 	Devices, Capabilities, Waiting int
 	Token                          string
 	Changed, Conflict              bool
+	technical                      []Ref
 }
 
 type reader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
-// Only project complete, reviewed MIoT groups. An approved member alone
-// never creates a product, and pending siblings defer the whole group.
+// Human review covers the product binding. Imported declarations are technical
+// evidence only. Preserve explicit historical exclusions without blocking a product.
 const eligible = `with eligible as (
- select batch_id from catalog.collection_items where item_kind in ('device','binding','capability')
+ select batch_id from catalog.collection_items where item_kind in ('device','binding')
  group by batch_id having count(*) filter(where item_kind='device' and review_status='approved')=1
  and count(*) filter(where item_kind='binding' and review_status='approved' and payload->>'Confirmed'='true')=1
- and bool_or(item_kind='capability' and review_status='approved')
  and not bool_or(review_status='pending')
 ), facts as (
  select i.* from catalog.collection_items i join eligible using(batch_id)
- where review_status='approved' and item_kind in ('device','binding','capability')
+ where (item_kind in ('device','binding') and review_status='approved')
+ or (item_kind='capability' and review_status in ('pending','approved') and (batch_id,item_key) in
+ (select "Batch","Key" from jsonb_to_recordset($1::jsonb) as refs("Batch" text,"Key" text)))
 ) `
 
 func Plan(ctx context.Context, db reader) (p Preview, err error) {
+	p.technical, err = technicalRefs(ctx, db)
+	if err != nil {
+		return p, err
+	}
 	err = db.QueryRow(ctx, eligible+`, current_version as (select coalesce(max(release_id),0) id from catalog.catalog_versions where is_current),
  previous as (select batch_id,item_key from catalog.evidence where release_id=(select id from current_version))
  select (select id from current_version),
@@ -44,7 +51,7 @@ func Plan(ctx context.Context, db reader) (p Preview, err error) {
  exists(select * from previous except select batch_id,item_key from facts)
  or exists(select 1 from facts where item_kind='binding' group by lower(payload->>'Brand'),lower(payload->>'SKU') having count(*)>1)
  or exists(select 1 from facts where item_kind='device' group by item_key having count(*)>1)
- from facts f`).Scan(&p.Parent, &p.Devices, &p.Capabilities, &p.Waiting, &p.Token, &p.Changed, &p.Conflict)
+ from facts f`, p.technical).Scan(&p.Parent, &p.Devices, &p.Capabilities, &p.Waiting, &p.Token, &p.Changed, &p.Conflict)
 	return
 }
 
@@ -73,12 +80,18 @@ func Publish(ctx context.Context, db *pgxpool.Pool, token, note string) (int64, 
 		if err != nil {
 			return err
 		}
+		tag, err := tx.Exec(ctx, eligible+`insert into catalog.evidence(release_id,evidence_id,batch_id,item_key,source_kind,url,locator,captured_at,usage_scope)
+   select $2,batch_id||'/'||item_key,batch_id,item_key,item_kind,source_url,item_key,captured_at,'CN' from facts`, p.technical, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != int64(2*p.Devices+p.Capabilities) {
+			return ErrPublish
+		}
 		for _, step := range []struct {
 			sql      string
 			expected int
 		}{
-			{eligible + `insert into catalog.evidence(release_id,evidence_id,batch_id,item_key,source_kind,url,locator,captured_at,usage_scope)
-   select $1,batch_id||'/'||item_key,batch_id,item_key,item_kind,source_url,item_key,captured_at,'CN' from facts`, 2*p.Devices + p.Capabilities},
 			{`insert into catalog.devices(release_id,variant_id,model_id,variant_code,brand,display_name,category,region,retail_model,evidence_id)
    select $1,d.batch_id,d.payload->>'model',b.payload->>'SKU',b.payload->>'Brand',b.payload->>'Name',split_part(d.item_key,':',4),'CN',b.payload->>'SKU',e.evidence_id
    from catalog.evidence e join catalog.collection_items b using(batch_id,item_key)

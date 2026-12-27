@@ -346,3 +346,25 @@ pre {
     margin-left: 0;
   }
 }
+.product-review .ant-form-item {
+  margin-bottom: 16px;
+}
+.product-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+}
+.product-review p {
+  background: #f1f8f7;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 12px 0;
+}
+.product-review b {
+  color: #086c65;
+}
+@media (max-width: 580px) {
+  .product-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

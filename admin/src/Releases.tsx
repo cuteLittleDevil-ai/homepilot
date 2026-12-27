@@ -33,7 +33,7 @@ export function Releases({rev}:{rev:number}){
  <h3>发布预览 <small>当前版本　{p.Parent?'V'+p.Parent:'未发布'}</small></h3>
  <div className="toolbar"><b>完整快照</b><span>{p.Devices} 个商品</span><span>{p.Capabilities} 条能力</span><span>{p.Waiting} 个已审规格暂缓</span>
  <Button style={{marginLeft:'auto'}} type="primary" disabled={p.Conflict||!p.Changed||!p.Devices} onClick={()=>show(true)}>发布新版本</Button></div>
- <Alert type={p.Conflict?'warning':'info'} showIcon title={p.Conflict?'型号或映射存在冲突，或缺少已发布证据。请核对审核记录。':p.Changed?'只发布映射已确认、能力全部审完且至少通过一条能力的商品。':'暂无可发布的变更。商品映射通过后，还需审完该规格的全部能力并至少通过一条。'}/>
+ <Alert type={p.Conflict?'warning':'info'} showIcon title={p.Conflict?'型号或映射存在冲突，或缺少已发布证据。请核对审核记录。':p.Changed?'仅发布已核实商品映射的规格，技术声明随商品保留，不代表实际兼容。':'暂无可发布的变更。商品映射通过后即可发布，无需审核接口。'}/>
  </section>
  <section className="panel" style={{marginTop:20}}><h3>版本记录</h3>
  <Table<Version> rowKey="release_id" dataSource={versions.data} scroll={{x:760}} columns={[

@@ -152,16 +152,7 @@ function Explore({ data }: { data: Result }) {
             <div className="inspector">
               <h3>声明详情</h3>
               <Tag color={colors[m.kind]}>{kinds[m.kind]}</Tag>{' '}
-              <Tag>
-                {
-                  (
-                    { pending: '待审核', approved: '已审核', published: '已发布' } as Record<
-                      string,
-                      string
-                    >
-                  )[m.status]
-                }
-              </Tag>
+              <Tag>{m.status === 'published' ? '已发布声明' : '技术参考'}</Tag>
               <p className="mono">{m.code}</p>
               <small>服务实例 / 成员编号</small>
               <p>
@@ -260,7 +251,7 @@ export default function GraphView() {
           ]}
         />
         <small>
-          {version ? '已发布的设备能力与证据' : '含待审核资料，仅供核对，不代表设备间兼容'}
+          {version ? '已发布的设备能力与证据' : '采集声明仅供参考，不代表设备间兼容'}
         </small>
       </div>
       <ModelPicker key={version} version={version} />

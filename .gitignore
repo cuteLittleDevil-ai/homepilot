@@ -42,3 +42,6 @@ go.work.sum
 
 /admin/node_modules/
 /admin/dist/
+
+# Local Go binaries built by Make
+/bin/

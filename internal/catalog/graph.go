@@ -98,7 +98,7 @@ func Sync(ctx context.Context, db *pgxpool.Pool, version int64) (GraphCounts, er
 }
 
 func project(ctx context.Context, id int64, models, edges, sources []map[string]any, expected GraphCounts) error {
-	if len(models) == 0 || len(edges) == 0 || len(sources) != 2*len(models)+len(edges) {
+	if len(models) == 0 || len(sources) != 2*len(models)+len(edges) {
 		return errors.New("incomplete MIoT projection")
 	}
 	driver, err := graphDriver()
@@ -174,12 +174,13 @@ func ReadGraph(ctx context.Context, version int64, id string) (map[string]any, e
 	defer session.Close(ctx)
 	return neo4j.ExecuteRead(ctx, session, func(tx neo4j.ManagedTransaction) (map[string]any, error) {
 		res, err := tx.Run(ctx, `CYPHER 25 MATCH (m:Model {version:$v,variantId:$id})-[:OF_BRAND {version:$v}]->(b:Brand {version:$v})
-  MATCH (m)-[r:DECLARES {version:$v}]->(a:Capability {version:$v})
-  MATCH (m)-[:CITES {version:$v}]->(e:Evidence {version:$v})
+  MATCH (m)-[:CITES {version:$v}]->(device:Evidence {version:$v,kind:'device'})
+  OPTIONAL MATCH (m)-[r:DECLARES {version:$v}]->(a:Capability {version:$v}),
+                 (m)-[:CITES {version:$v}]->(e:Evidence {version:$v})
   WHERE e.evidenceId=r.evidenceId
-  WITH m,b,r,a,e ORDER BY r.siid,r.iid,r.memberKind
-  RETURN m.modelId AS model,m.sku AS sku,b.brandId AS brand,r.specUrn AS spec,
-  collect({kind:r.memberKind,siid:r.siid,iid:r.iid,code:a.capabilityId,access:r.access,url:e.url,status:'published'}) AS members`, map[string]any{"v": version, "id": id})
+  WITH m,b,device,r,a,e ORDER BY r.siid,r.iid,r.memberKind
+  RETURN m.modelId AS model,m.sku AS sku,b.brandId AS brand,coalesce(r.specUrn,device.locator) AS spec,
+  collect(CASE WHEN r IS NULL THEN null ELSE {kind:r.memberKind,siid:r.siid,iid:r.iid,code:a.capabilityId,access:r.access,url:e.url,status:'published'} END) AS members`, map[string]any{"v": version, "id": id})
 		if err != nil {
 			return nil, err
 		}

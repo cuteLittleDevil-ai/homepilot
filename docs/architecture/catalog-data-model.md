@@ -51,7 +51,7 @@ PostgreSQL 保存公共资料、审核决定和历史快照。Neo4j 从同一快
 | device_capabilities (V, spec_urn, siid, member_kind, iid) | service_code, member_code, access, value_format, parameters, evidence_id | member_kind 取 property、event、action。保留读写通知权限、单位、值域及动作入参。事件不能推测为可写属性 |
 | platforms (V, platform_id) | name, region, evidence_id | 区分米家、Aqara Home、独立运行等执行环境。未知平台不能匹配任意平台 |
 
-发布前按品牌、地区、规范化零售型号、硬件版本和规格代码检查重复。硬件版本未知时显式标为未核实，不能用空值规避重复检查。多通道接口由完整成员键辨别。成员允许先于零售映射审核，未绑定的接口不能生成商品候选。普通灯具或独立夜灯可直接有能力证据，无须伪造 MIoT 标识。
+发布前按品牌、地区、规范化零售型号、硬件版本和规格代码检查重复。硬件版本未知时显式标为未核实，不能用空值规避重复检查。多通道接口由完整成员键辨别。MIoT 接口成员仅作技术提示，无需人工审核。沿用的 pending、approved 状态不参与商品审核进度。发布时仅投影通过来源与字段校验且未被历史拒绝或撤销的声明，无可用声明也不阻塞已核实的商品。未绑定的接口不能生成商品候选。普通灯具或独立夜灯可直接有能力证据，无须伪造 MIoT 标识。
 
 标识查找按 (V, namespace, normalized_value) 建普通索引，保留大小写及原始值，仅按命名空间明确规则规范化。禁止自动替换 O/Q、截断后缀或将厂商标签视为零售品牌。MIoT 成员通过同版 spec_urn 关联审核过的绑定，同一标识多个规格时必须再验地区和硬件版本。仅凭第三方适配名不生成新商品。
 

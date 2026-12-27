@@ -19,7 +19,7 @@ func TestLocalOnly(t *testing.T) {
 
 func TestInvalidFilters(t *testing.T) {
 	h := server{}.routes("127.0.0.1:8090")
-	for _, q := range []string{"page=-1", "page=abc", "kind=other", "page=999999"} {
+	for _, q := range []string{"page=-1", "page=abc", "kind=other", "page=999999", "queue=bad", "queue=ready&kind=capability"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:8090/api/items?"+q, nil))
 		if w.Code != 400 {

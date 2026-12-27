@@ -88,16 +88,19 @@ func (s server) query(c *gin.Context, sql string, args ...any) {
 }
 
 func (s server) overview(c *gin.Context) {
-	s.query(c, `SELECT json_build_object(
+	s.query(c, `WITH details AS (
+ select distinct batch_id from catalog.collection_items where item_kind='capability'
+ )
+ SELECT json_build_object(
  'models',count(distinct payload->>'model') filter(where item_kind='device'),
  'devices',count(*) filter(where item_kind='device'),
  'caps',count(*) filter(where item_kind='capability'),
- 'pending',count(*) filter(where review_status='pending'),
- 'approved',count(*) filter(where review_status='approved'),
- 'rejected',count(*) filter(where review_status='rejected'),
- 'total',count(*),'captured',max(captured_at),
+ 'pending',count(*) filter(where item_kind='device' and details.batch_id is not null and review_status='pending'),
+ 'approved',count(*) filter(where item_kind='device' and details.batch_id is not null and review_status='approved'),
+ 'rejected',count(*) filter(where item_kind='device' and details.batch_id is not null and review_status='rejected'),
+ 'total',count(*) filter(where item_kind='device' and details.batch_id is not null),'captured',max(captured_at),
  'classes',(select json_agg(t) from (select split_part(item_key,':',4) as name,count(*) as n
  from catalog.collection_items where item_kind='device' group by 1 order by 2 desc,1 limit 7)t),
  'current',(select release_id from catalog.catalog_versions where is_current))
- from catalog.collection_items where item_kind in ('device','capability')`)
+ from catalog.collection_items left join details using(batch_id) where item_kind in ('device','capability')`)
 }

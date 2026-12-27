@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 const GraphView = lazy(() => import('./GraphView'))
 import { Releases } from './Releases'
+import { categoryName } from './categories'
 import { Devices } from './Devices'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect } from 'react'
@@ -30,15 +31,6 @@ type Overview = {
   current: number
   classes: { name: string; n: number }[] | null
 }
-const labels: Record<string, string> = {
-  switch: '开关',
-  light: '灯具',
-  curtain: '窗帘',
-  'air-conditioner': '空调',
-  vacuum: '扫地机器人',
-  fridge: '冰箱',
-  outlet: '插座',
-}
 function Dashboard({ rev }: { rev: number }) {
   const { data: d, error } = useData<Overview>('overview', rev)
   if (error) return <Alert type="error" title={error} />
@@ -47,7 +39,7 @@ function Dashboard({ rev }: { rev: number }) {
     ['技术型号', d.models, DatabaseOutlined],
     ['设备规格', d.devices, ClusterOutlined],
     ['能力声明', d.caps, ControlOutlined],
-    ['待审核条目', d.pending, AuditOutlined],
+    ['待审核商品', d.pending, AuditOutlined],
   ] as const
   return (
     <>
@@ -67,7 +59,7 @@ function Dashboard({ rev }: { rev: number }) {
           </h3>
           {d.classes?.map((x) => (
             <div className="bar" key={x.name}>
-              <span>{labels[x.name] || x.name}</span>
+              <span>{categoryName(x.name)}</span>
               <div>
                 <i style={{ width: (x.n * 100) / d.classes![0].n + '%' }} />
               </div>
@@ -76,7 +68,7 @@ function Dashboard({ rev }: { rev: number }) {
           )) ?? <Empty description="尚未导入设备" />}
         </section>
         <section className="panel">
-          <h3>审核进度</h3>
+          <h3>商品审核进度</h3>
           <div className="rate">
             {d.total ? ((1 - d.pending / d.total) * 100).toFixed(1) : 0}% <small>已处理</small>
           </div>
@@ -125,7 +117,7 @@ const pages = [
     id: 'review',
     title: '审核中心',
     icon: AuditOutlined,
-    hint: '审核结果在版本发布后生效。仅确认已核实的事实。',
+    hint: '核实国行商品、参考价与通信协议。接口声明仅供参考。',
     view: (rev: number) => <Devices key={rev} rev={rev} review />,
   },
   {
