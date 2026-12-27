@@ -54,6 +54,7 @@ func DetailImages(raw []byte) []string {
 
 var wireless = regexp.MustCompile(`(?i)低功耗蓝牙[（( ]*mesh[）)]?|蓝牙[ ]*mesh|蓝牙|bluetooth[ ]*mesh|bluetooth|wi[-‐‑ ]?fi|zigbee|matter|thread`)
 var gateway = regexp.MustCompile(`(?:必须搭配|需搭配|需要搭配|需配合|须搭配)[^。！？]{0,22}网关`)
+var modelCode = regexp.MustCompile(`(?:产品型号|设备型号|型号)[：: \t]*([A-Za-z0-9][A-Za-z0-9/_-]{4,24})`)
 
 func Extract(text, source string) []Evidence {
 	var out []Evidence
@@ -68,6 +69,9 @@ func Extract(text, source string) []Evidence {
 	}
 	if pos := gateway.FindStringIndex(text); pos != nil {
 		out = append(out, Evidence{"网关要求", excerpt(pos[0], pos[1]), source})
+	}
+	if pos := modelCode.FindStringSubmatchIndex(text); pos != nil {
+		out = append(out, Evidence{"产品型号", excerpt(pos[0], pos[1]), source})
 	}
 	return out
 }

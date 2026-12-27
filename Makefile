@@ -9,7 +9,7 @@ LIMIT ?= 3
 OCR ?= 0
 export PORT OUT MODELS OFFLINE SHOP_OUT KEYWORDS IDS LIMIT
 
-.PHONY: help build frontend admin collector importer graph-builder collect import run mi-shop collect-mi
+.PHONY: help build frontend admin collector importer graph-builder collect import run mi-shop collect-mi collect-community
 
 help:
 	@printf '%s\n' \
@@ -19,6 +19,7 @@ help:
 	  '              MODELS="*" 采集全部详情，首次可能需要数小时' \
 	  '              OUT=目录 指定快照位置，OFFLINE=1 使用已有缓存' \
 	  'make collect-mi  采集小米商城，KEYWORDS=智能开关 或 IDS=21006，OCR=1 启用 macOS 本地识图' \
+	  'make collect-community  拉取开源社区对照表（XiaomiGateway3 DEVICES.md）用于辅助映射' \
 	  'make import   把 OUT 中的快照导入 PostgreSQL 待审核区' \
 	  'make run      构建前后端并启动管理页面，默认 PORT=8090，需先启动 PostgreSQL'
 
@@ -55,3 +56,7 @@ else ifneq ($(OCR),0)
 	$(error OCR 仅支持 0 或 1)
 endif
 	"$(BIN_DIR)/mi-shop" -out "$$SHOP_OUT" -keywords "$$KEYWORDS" -ids "$$IDS" -limit "$$LIMIT" $(if $(filter 1,$(OCR)),-ocr)
+
+collect-community:
+	mkdir -p .collector/community
+	curl -fsSL https://raw.githubusercontent.com/AlexxIT/XiaomiGateway3/master/DEVICES.md -o .collector/community/xiaomi-gateway3-devices.md

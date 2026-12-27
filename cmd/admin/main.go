@@ -61,6 +61,8 @@ func (s server) routes(addr string) http.Handler {
 	r.GET("/api/mi-shop", s.shop)
 	r.POST("/api/mi-shop/review", s.admitShop)
 	r.GET("/api/mi-shop/unlinked", s.unlinked)
+	r.GET("/api/community/index", s.communityIndex)
+	r.GET("/api/community/match", s.communityMatch)
 	r.POST("/api/review", s.review)
 	r.GET("/api/preview", s.preview)
 	r.POST("/api/publish", s.publish)

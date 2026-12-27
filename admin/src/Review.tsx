@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useState} from 'react'
-import {App,Button,Checkbox,Form,Input,Modal,Select} from 'antd'
+import {Alert,App,Button,Checkbox,Form,Input,Modal,Select,Tag} from 'antd'
 import type {Row,Product} from './Devices'
 import {categoryName} from './categories'
 import type {Item} from './MiShop'
@@ -10,6 +10,9 @@ const sourceRules=[{required:true,message:'请填写来源链接'},{pattern:/^ht
 
 type Existing={batch:string,goodsId:number,binding:Product}
 type Values={shopBatch?:string,price?:string,binding?:{protocols?:string[]},note:string}
+type CommunityEntry={source:string,section:string,protocol?:string,brand:string,name:string,region?:string,skus:string[],models:string[],sourceUrl:string}
+type LocalMiot={batch:string,key:string,status:string,model:string,version:number,capabilities:number}
+type CommunityMatch={loaded:number,matches:CommunityEntry[],localMiot:LocalMiot[]}
 
 export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],done:()=>void,link?:boolean}){
  const {message}=App.useApp()
@@ -18,21 +21,38 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
  const [form]=Form.useForm()
  const price=Form.useWatch('price',form)
  const chosen=Form.useWatch(['binding','protocols'],form)
+ const watchedSku=Form.useWatch(['binding','sku'],form) as string|undefined
  const existing=useData<(Existing & {category?:string})[]>(link&&approving?'mi-shop/unlinked':'')
  const row=rows[0]
+ const communityPath=useMemo(()=>{
+  if(!approving)return ''
+  if(row?.model)return 'community/match?model='+encodeURIComponent(row.model)
+  const s=watchedSku?.trim()
+  if(item&&s&&s.length>=4)return 'community/match?sku='+encodeURIComponent(s)
+  return ''
+ },[approving,row?.model,item,watchedSku])
+ const community=useData<CommunityMatch>(communityPath)
+ const communitySkus=useMemo(()=>{
+  const set=new Set<string>()
+  for(const m of community.data?.matches||[]){
+   for(const s of m.skus||[])set.add(s.toLowerCase())
+  }
+  return set
+ },[community.data])
  const ranked=useMemo(()=>{
   if(!row || !existing.data)return []
   const clean=(s:string)=>s.toLowerCase().replace(/小米|米家|xiaomi|mijia|\s|[-_（）()]/g,'')
   const target=clean(row.model)
    return existing.data.map(x=>{
+   const skuHit=!!x.binding.SKU&&communitySkus.has(x.binding.SKU.trim().toLowerCase())
    const name=clean(x.binding.Name)
    const tokens=target.match(/[a-z0-9]+|[\u4e00-\u9fff]{2,}/g)||[]
    const overlap=tokens.filter(t=>name.includes(t)).reduce((n,t)=>n+t.length,0)
    const exact=target===name?100:0
    const categoryMatch=x.category===row.category?12:0
-   return {...x,score:exact+overlap+categoryMatch}
+   return {...x,skuHit,score:(skuHit?200:0)+exact+overlap+categoryMatch}
   }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.binding.Name.localeCompare(b.binding.Name,'zh-CN')).slice(0,5)
- },[row,existing.data])
+ },[row,existing.data,communitySkus])
  const initial=item?{
    price:item.priceFen==null?undefined:(item.priceFen/100).toFixed(2),
    binding:{name:item.name,brand:item.name.match(/^(小米|米家)/)?.[0],url:item.url,
@@ -47,9 +67,23 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
  },[link,approving,ranked])
  const selectProduct=(batch?:string)=>{
   const b=existing.data?.find(x=>x.batch===batch)?.binding
-  form.setFieldsValue({price:b?.PriceFen==null?'':(b.PriceFen/100).toFixed(2),
+  form.setFieldsValue({shopBatch:batch,price:b?.PriceFen==null?'':(b.PriceFen/100).toFixed(2),
     binding:{brand:b?.Brand??'',name:b?.Name??'',sku:b?.SKU??'',url:b?.URL??'',
       priceURL:b?.PriceURL??'',protocols:b?.Protocols??[],protocolURL:b?.ProtocolURL??'',confirmed:false}})
+ }
+ const applyCommunityHint=(m:CommunityEntry)=>{
+  const cur=form.getFieldValue('binding')||{}
+  const nextProtocols=cur.protocols?.length?cur.protocols:(m.protocol?[m.protocol]:[])
+  form.setFieldsValue({
+   binding:{
+    ...cur,
+    sku:cur.sku||m.skus[0]||'',
+    url:cur.url||m.sourceUrl,
+    protocols:nextProtocols,
+    protocolURL:cur.protocolURL||(nextProtocols.length?m.sourceUrl:''),
+    confirmed:false,
+   },
+  })
  }
  const submit=async({price,binding,note,shopBatch}:Values)=>{
   wait(true)
@@ -75,9 +109,19 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
  {item&&<p>{categoryName(item.category)} · 商城编号 {item.goodsId}　<a href={item.url} target="_blank" rel="noreferrer">核对商城原页 ↗</a><br/><small>入库后可直接参与目录发布，技术型号可按需后续补绑。确认后无法在界面撤销。</small></p>}
  {link&&existing.error&&<p>{existing.error}</p>}
  {link&&!!existing.data?.length&&<Form.Item name="shopBatch" label="关联已入库商城商品（可选）">
- <Select allowClear showSearch={{optionFilterProp:'label'}} placeholder="搜索名称或商城编号，留空新建商品" options={(ranked.length?ranked:existing.data).map(x=>({value:x.batch,label:(x===ranked[0]?'建议 · ':'')+x.binding.Name+' · '+x.goodsId}))} onChange={selectProduct}/>
+ <Select allowClear showSearch={{optionFilterProp:'label'}} placeholder="搜索名称或商城编号，留空新建商品" options={(ranked.length?ranked:existing.data).map(x=>({value:x.batch,label:('skuHit' in x&&x.skuHit?'社区精确匹配 · ':x===ranked[0]?'建议 · ':'')+x.binding.Name+(x.binding.SKU?' · '+x.binding.SKU:'')+' · '+x.goodsId}))} onChange={selectProduct}/>
  </Form.Item>}
  {row&&<p><b>{categoryName(row.category)}</b>　{row.model} · V{row.version}</p>}
+ {approving&&!!community.data?.matches?.length&&<Alert type="info" showIcon style={{marginBottom:12}} title={'开源社区对照命中（'+community.data.matches[0].source+'，仅作核对参考）'} description={<div>
+  {community.data.matches.map((m,i)=><div key={i} style={{marginTop:i?6:0}}>
+   <b>{m.brand} {m.name}</b>{m.region&&<Tag style={{marginLeft:6}}>{m.region}</Tag>}{m.protocol&&<Tag color="cyan" style={{marginLeft:4}}>{m.protocol}</Tag>}<br/>
+   <small>零售型号：{m.skus.length?m.skus.join('、'):'无'}　MIoT：{m.models.length?m.models.join('、'):'无'}　<a href={m.sourceUrl} target="_blank" rel="noreferrer">核对原行 ↗</a></small>
+   {row&&!!m.skus.length&&<Button size="small" type="link" onClick={()=>applyCommunityHint(m)}>填入线索型号</Button>}
+  </div>)}
+  {item&&!!community.data.localMiot?.length&&<div style={{marginTop:6}}><small>本地已采集 MIoT：{community.data.localMiot.map(x=>x.model+' (V'+x.version+' · '+x.capabilities+'条接口)').join('、')}</small></div>}
+ </div>}/>}
+ {approving&&community.data&&!community.data.matches?.length&&<p><small>开源社区对照（已加载 {community.data.loaded} 条）：未命中该型号。</small></p>}
+ {approving&&item&&(!watchedSku||watchedSku.trim().length<4)&&<p><small>填写国行零售型号（如 XMQBKG04LM）后，将自动匹配开源社区 MIoT 对照表。</small></p>}
  {approving&&<>
  <div className="product-fields">
  {Object.entries({brand:'品牌',name:'商品名称',sku:item?'国行零售型号（选填）':'国行零售型号'}).map(([k,label])=>

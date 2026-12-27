@@ -42,6 +42,33 @@ func TestGraphRequiresVersion(t *testing.T) {
 	}
 }
 
+func TestCommunityMatchEndpoint(t *testing.T) {
+	t.Chdir("../..")
+	h := server{}.routes("127.0.0.1:8090")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:8090/api/community/match", nil))
+	if w.Code != 400 {
+		t.Fatalf("expected 400 for missing query, got %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:8090/api/community/match?model=xiaomi.switch.pro1", nil))
+	if w.Code != 200 {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var resp struct {
+		Loaded  int
+		Matches []struct {
+			SKUs []string
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Loaded > 0 && (len(resp.Matches) == 0 || len(resp.Matches[0].SKUs) == 0) {
+		t.Fatalf("expected XiaomiGateway3 match for xiaomi.switch.pro1, got %+v", resp)
+	}
+}
+
 // Read-only check against an isolated catalog with both linked and unlinked specifications.
 func TestIsolatedCatalogSections(t *testing.T) {
 	if os.Getenv("HOMEPILOT_ISOLATED") != "1" {

@@ -238,7 +238,7 @@ func recognize(ctx context.Context, raw []byte, fetch fetcher, referer string) (
 				seen[e.Kind] = true
 			}
 		}
-		if len(seen) == 2 {
+		if len(seen) == 3 {
 			break
 		}
 	}

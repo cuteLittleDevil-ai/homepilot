@@ -49,6 +49,7 @@ func TestProtocolEvidence(t *testing.T) {
 	for _, tc := range []struct{ text, kind string }{
 		{"无线连接 低功耗蓝牙（Mesh）", "参数图"},
 		{"设备需搭配蓝牙Mesh网关", "网关要求"},
+		{"产品型号 XMQBKG04LM", "产品型号"},
 		{"是否支持 Wi-Fi？不支持。", ""},
 	} {
 		got := Extract(tc.text, "https://example.org")

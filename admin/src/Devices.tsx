@@ -13,6 +13,8 @@ export type Row={binding:Product|null,batch:string,key:string,kind:string,status
 type Fact<T>={payload:T,item_key:string,review_status:string,source_url:string,review_note?:string,captured_at:string,content_hash:string}
 type Detail={hints:Record<string,string>,binding?:Product,device:Fact<{model:string,type:string,version:number}>,members:Fact<Member>[],history:{batch:string,captured:string,status:string,payload:unknown}[]}
 type List={total:number,items:Row[],categories:string[]|null}
+type CommunityEntry={source:string,protocol?:string,brand:string,name:string,region?:string,skus:string[],models:string[],sourceUrl:string}
+type CommunityIndex={loaded:number,byModel:Record<string,CommunityEntry[]>}
 const states:Record<string,string>={pending:'待审核',approved:'已通过',rejected:'已拒绝',revoked:'已撤销'}
 const kinds:Record<string,string>={property:'属性',action:'动作',event:'事件'}
 function statusTag(s:string){return <Tag color={({pending:'orange',approved:'green',rejected:'red'} as Record<string,string>)[s]}>{states[s]}</Tag>}
@@ -77,10 +79,18 @@ export function Devices({rev,review=false,technical=false}:{rev:number,review?:b
  const queue=technical?tab:review?'review':'products'
  const params=new URLSearchParams({q,category,status,queue,page:String(page)})
  const {data,error}=useData<List>('items?'+params,rev+version)
+ const community=useData<CommunityIndex>(technical?'community/index':'',rev)
+ const hitsOf=(model?:string)=>model?community.data?.byModel?.[model.toLowerCase()]||[]:[]
  const reset=()=>go(1)
  const columns:TableColumnsType<Row>=technical?[
   {title:'设备类别',render:(_,x)=><b>{categoryName(x.category)}</b>},
   {title:'技术型号',dataIndex:'model'},
+  {title:'社区对照（零售型号）',render:(_,x)=>{
+   const hits=hitsOf(x.model)
+   const skus=[...new Set(hits.flatMap(h=>h.skus||[]))]
+   if(!hits.length)return <small>—</small>
+   return <>{skus.length?skus.map(s=><Tag color="green" key={s}>{s}</Tag>):<Tag color="blue">有条目</Tag>}{hits[0].protocol&&<Tag color="cyan">{hits[0].protocol}</Tag>}</>
+  }},
   {title:'版本',width:80,render:(_,x)=>'V'+x.version},
   {title:'接口声明',width:112,render:(_,x)=>x.capabilities?fmt(x.capabilities)+' 条':'未采集'},
   {title:'采集日期',width:124,render:(_,x)=><small>{date(x.captured).split(' ')[0]}</small>},
@@ -100,7 +110,7 @@ export function Devices({rev,review=false,technical=false}:{rev:number,review?:b
  <Select showSearch={{optionFilterProp:'label'}} value={category} onChange={x=>{filter(x);reset()}} options={['',...data?.categories||[]].map(value=>({value,label:value?categoryName(value):'全部品类'}))}/>
  {review&&<Button href="#technical">从技术资料关联商品</Button>}
  {review&&<Select value={status} onChange={x=>{setStatus(x);reset()}} options={Object.entries({'':'全部状态',...states}).map(([value,label])=>({value,label}))}/>}
- <small>{data?'共 '+fmt(data.total)+' 条':''}</small></div>
+ <small>{data?'共 '+fmt(data.total)+' 条':''}{technical&&community.data?.loaded?' · 社区对照表已加载 '+fmt(community.data.loaded)+' 条':''}</small></div>
  {error?<Alert type="error" title={error}/>:<Table<Row> dataSource={data?.items} loading={!data} rowKey={x=>x.batch+x.key} scroll={{x:760}}
  locale={{emptyText:empty?<Empty description={review?'暂无商品审核记录。未关联商品的规格已单独收录。':'暂无已核实的国行商品。可从技术资料中选取规格，核实商品信息。'}><Button href="#mi-shop">查看商城报价</Button></Empty>:<Empty description="没有符合筛选条件的记录"/>}}
  pagination={{current:page,total:data?.total,pageSize:15,showSizeChanger:false,onChange:go}}
