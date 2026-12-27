@@ -19,19 +19,34 @@ var ErrVersion = errors.New("当前没有匹配的已发布版本")
 type GraphCounts struct{ Models, Brands, Capabilities, Evidence, Declarations int64 }
 
 func graphDriver() (neo4j.Driver, error) {
-	raw, err := os.ReadFile(".secrets/neo4j_auth")
+	path, port := ".secrets/neo4j_auth", "17687"
+	mode := os.Getenv("HOMEPILOT_GRAPH")
+	switch mode {
+	case "", "docker":
+	case "desktop":
+		path, port = ".secrets/neo4j_desktop_password", "7687"
+	default:
+		return nil, errors.New("HOMEPILOT_GRAPH must be docker or desktop")
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	user, password, ok := strings.Cut(strings.TrimSpace(string(raw)), "/")
-	if !ok || user != "neo4j" || password == "" {
-		return nil, errors.New("invalid Neo4j credentials file")
+	password := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+	if mode != "desktop" {
+		var ok bool
+		password, ok = strings.CutPrefix(password, "neo4j/")
+		if !ok {
+			return nil, errors.New("invalid Docker Neo4j credentials file")
+		}
 	}
-	port := "17687"
+	if password == "" || strings.ContainsAny(password, "\r\n") {
+		return nil, errors.New("expected a single Neo4j password")
+	}
 	if os.Getenv("HOMEPILOT_ISOLATED") == "1" {
 		port = "27687"
 	}
-	return neo4j.NewDriver("bolt://127.0.0.1:"+port, neo4j.BasicAuth(user, password, ""), func(c *config.Config) {
+	return neo4j.NewDriver("bolt://127.0.0.1:"+port, neo4j.BasicAuth("neo4j", password, ""), func(c *config.Config) {
 		c.MaxTransactionRetryTime = 3 * time.Second
 		c.SocketConnectTimeout = 5 * time.Second
 	})
@@ -91,7 +106,7 @@ func project(ctx context.Context, id int64, models, edges, sources []map[string]
 		return err
 	}
 	defer driver.Close(ctx)
-	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "neo4j"})
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: graphDatabase})
 	defer session.Close(ctx)
 	_, err = neo4j.ExecuteWrite(ctx, session, func(tx neo4j.ManagedTransaction) (bool, error) {
 		for _, q := range []struct {
@@ -155,7 +170,7 @@ func ReadGraph(ctx context.Context, version int64, id string) (map[string]any, e
 		return nil, err
 	}
 	defer driver.Close(ctx)
-	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "neo4j", AccessMode: neo4j.AccessModeRead})
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: graphDatabase, AccessMode: neo4j.AccessModeRead})
 	defer session.Close(ctx)
 	return neo4j.ExecuteRead(ctx, session, func(tx neo4j.ManagedTransaction) (map[string]any, error) {
 		res, err := tx.Run(ctx, `CYPHER 25 MATCH (m:Model {version:$v,variantId:$id})-[:OF_BRAND {version:$v}]->(b:Brand {version:$v})

@@ -1,39 +1,60 @@
 # HomePilot
 
-本地智能家居导购项目。当前 Docker Compose 仅启动 PostgreSQL 和 Neo4j，不包含应用、业务表或设备数据。
+本地智能家居导购项目。默认用 Docker Compose 启动 PostgreSQL 17 和 Neo4j Enterprise 2026.11.0，使用 Cypher 25 Graph Types。HomePilot 源码使用 MIT 许可，Neo4j 由 Docker 从官方镜像拉取，许可独立。
 
 ## 启动开发数据库
 
-项目使用 Neo4j Enterprise 2026.11.0 进行本地评估。Compose 设置了 `NEO4J_ACCEPT_LICENSE_AGREEMENT=eval`，启动即接受[评估协议](https://neo4j.com/terms/licensing/)。仅在同意条款且符合授权范围时使用。评估有时限，请以启动日志中的剩余天数为准。
+Docker 图服务仅用于内部评估。请先阅读 [Neo4j 评估协议](https://neo4j.com/legal-terms/software-eval-agreement/)。评估期通常从协议生效起算 30 天，具体以适用条款为准。不要用于生产、对外提供服务或在到期后继续使用。重新创建容器不会重置许可期限。
 
-在装有 Docker Compose v2、POSIX shell 和 OpenSSL 的环境中启动 Docker，进入仓库根目录执行
+需要 Docker Compose v2、POSIX shell、OpenSSL 和 Go 1.26+。同意评估协议后，在仓库根目录执行。已有本地凭据时跳过第一行。
 
 ```sh
 sh scripts/init-db-secrets.sh
-docker compose up -d --wait
-docker compose ps
+NEO4J_ACCEPT_LICENSE_AGREEMENT=eval docker compose up -d --wait
 ```
+
+日常启动只需第二行，每次使用 `up` 都需显式传入 `eval`。仅使用采集预览和审核时可执行 `docker compose up -d --wait postgres`。
 
 | 服务 | 本机连接 | 数据库 / 用户 |
 | --- | --- | --- |
 | PostgreSQL 17 | `127.0.0.1:5432` | `homepilot` / `homepilot` |
-| Neo4j 2026.11.0 Enterprise | `bolt://127.0.0.1:17687` | `neo4j` / `neo4j` |
+| [Neo4j Browser](http://127.0.0.1:17474/) | `bolt://127.0.0.1:17687` | `homepilot` / `neo4j` |
 
-打开 [Neo4j Browser](http://127.0.0.1:17474/)，连接时指定上表的 Bolt 地址，避免误连 Desktop 的 7687 端口。两个服务仅绑定本机回环地址。
+初始化脚本仅补齐缺失的 `.secrets/postgres_password` 和 `.secrets/neo4j_auth`。保留凭据和命名卷。用 `docker compose stop` 停止服务，切勿执行 `down -v`，它也会删除 PostgreSQL 数据卷。
 
-脚本首次运行在私有目录 `.secrets/` 生成两个独立密码，再次运行保留原文件。PostgreSQL 使用 `postgres_password` 文件内容，Neo4j 使用 `neo4j_auth` 文件中 `neo4j/` 后的部分。请在本机安全查看，勿提交、分享或打印到日志。
-
-执行 `docker compose down` 可停止服务并保留两个独立命名卷。再次启动执行 `docker compose up -d --wait`。保留密码文件并妥善备份，重新生成文件不会重置已有数据库的密码。不要使用 `down -v`，该选项会删除数据卷。
+首次建立 PostgreSQL 业务表时，在确认目标为空的开发库后执行 `docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U homepilot -d homepilot < db/migrations/001_catalog.sql`。已有业务表无需重复执行。
 
 ### 初始化 Neo4j 图类型
 
-全新空库首次启动并通过健康检查后，在仓库根目录执行 `sh scripts/init-graph.sh`。不要让其他进程在初始化期间写入。脚本只对默认的 `neo4j` 数据库执行，发现节点或现有约束即停止。日常重启不需要再初始化。
+确认目标实例上没有 `homepilot` 库后，仅首次执行 `sh scripts/init-graph.sh`。脚本通过 Go 驱动创建独立的 `homepilot` 库并应用图类型和索引。已有同名库时拒绝初始化。若中途中断，先检查图类型和索引，再单独处理未完成的步骤。旧版 Docker 的 `neo4j` 库和 Desktop 的图库均不会自动迁移。切换实例后需重新同步所需的已发布版本。
 
 [图类型定义](db/neo4j/001_graph_type.cypher) 使用 Cypher 25，定义 6 类节点的复合主键、属性类型和 6 类有向关系的端点与属性。[索引脚本](db/neo4j/002_indexes.cypher) 增加按版本及技术型号查找的索引。图类型为开放模式，未声明的其他类型仍可写入，跨节点的版本一致性由同步程序维护。
 
 在 Neo4j Browser 中执行 `CYPHER 25 SHOW CURRENT GRAPH TYPE;` 查看定义。手动执行 `ALTER CURRENT GRAPH TYPE SET` 会替换现有约束。后续变更应单独评审并用增量迁移。
 
-在专用临时 Neo4j 实例（本机 Bolt 27687，同样的密码和图类型）上可执行以下写入测试。它会留下版本 -25 的测试记录，仅用于可丢弃的实例。
+### 可选的 Desktop 开发环境
+
+遵守 [Desktop 单用户开发许可](https://neo4j.com/legal-terms/desktop-license/)。在运行初始化脚本、后台和同步工具的终端中执行 `export HOMEPILOT_GRAPH=desktop`，Compose 只需启动 PostgreSQL。切回 Docker 时执行 `unset HOMEPILOT_GRAPH` 并重启后台。
+
+在 [Neo4j Desktop](https://neo4j.com/docs/desktop/current/installation/) 启动本地 Enterprise 2026.02 或更高版本实例（本项目使用 2026.11.0）。确认实例使用本机 Bolt 7687，管理员为 `neo4j`。不要预先创建 `homepilot` 库。仅浏览采集资料、审核和使用 PostgreSQL 预览无需启动 Neo4j。
+
+将本地实例密码单独保存在 Git 忽略的 `.secrets/neo4j_desktop_password`，文件仅包含一行密码，权限设为 600。Desktop 模式不会读取 Docker 的 `neo4j_auth`。以下命令适用于 macOS 的 zsh，不回显密码且拒绝覆盖已有文件。
+
+```zsh
+(
+  umask 077
+  set -C
+  read -rs 'graph_password?Neo4j Desktop password: ' || exit 1
+  print
+  [[ -n "$graph_password" ]] && print -r -- "$graph_password" > .secrets/neo4j_desktop_password
+)
+```
+
+在 Desktop 新实例上按上节初始化图类型，已有 `homepilot` 库请跳过。
+
+### 隔离测试
+
+在专用临时 Neo4j 实例（本机 Bolt 27687，独立的 homepilot 库，同样的密码和图类型）上可执行以下写入测试。它会留下版本 -25 的测试记录，仅用于可丢弃的实例。
 
 ```sh
 HOMEPILOT_ISOLATED=1 HOMEPILOT_GRAPH_FIXTURE=1 go test ./internal/catalog -run '^TestGraphTypeIntegration$' -count=1
@@ -83,7 +104,7 @@ go run ./cmd/admin
 
 「发布管理」对已核实国行映射、全部能力处理完毕且至少一条能力通过的 MIoT 规格生成完整快照。确认预览后填写发布说明。发布会切换 PostgreSQL 当前版本，保留历史。当前只支持此导入器生成的 MIoT 资料，重复规格、重复品牌型号或旧版证据缺失都会阻止发布，不推断协议和兼容关系。
 
-在版本记录点击「同步图谱」，或执行 `go run ./cmd/graph-builder` 同步当前版本，附加 `-version 1` 可指定历史版本。使用本地 Bolt 17687 端口和已有的版本化约束。同步只构建本期 MIoT 数据可证明的 OF_BRAND、DECLARES、CITES 关系，按版本合并并核对数量，失败后可重试，不会自动清空图数据库。
+在版本记录点击「同步图谱」，或执行 `go run ./cmd/graph-builder` 同步当前版本，附加 `-version 1` 可指定历史版本。默认使用 Docker 的 `homepilot` 库和已有的版本化约束。同步只构建本期 MIoT 数据可证明的 OF_BRAND、DECLARES、CITES 关系，按版本合并并核对数量，失败后可重试，不会自动清空图数据库。
 
 「知识图谱」可搜索规格、切换版本和能力类型，点击节点查看通道、权限与来源。采集预览来自 PostgreSQL，包含待审核资料，排除拒绝及撤销记录。正式视图从 Neo4j 读取所选 ready 版本的声明与证据，默认只选当前版本。没有可用的当前图时明确显示采集预览。图中每个声明按服务实例、成员类型和编号分别显示。
 

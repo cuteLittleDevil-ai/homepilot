@@ -21,7 +21,7 @@ func TestGraphTypeIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close(ctx)
-	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "neo4j"})
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: graphDatabase})
 	defer session.Close(ctx)
 	const v int64 = -25
 	models := []map[string]any{{"id": "test", "model": "demo.switch", "name": "Test", "sku": "TEST", "brand": "Demo", "evidence": "binding"}}

@@ -93,7 +93,7 @@ PostgreSQL 保存公共资料、审核决定和历史快照。Neo4j 从同一快
 
 ## 3. Neo4j 投影
 
-当前使用 Neo4j Enterprise 2026.11.0 和 [Cypher 25 图类型](../../db/neo4j/001_graph_type.cypher)。下表包含已实现和规划中的路径。实际同步写入 OF_BRAND、DECLARES、CITES。SUPPORTS_PROTOCOL、SUPPORTS_PLATFORM、PAIRS_WITH 已定义端点和字段，尚未接入数据。其他路径待实现。当前 CITES 从目录证据按批次关联到设备，factId 使用 evidenceId，后续业务事实才使用 relation_evidence。
+内部评估默认通过 Docker Compose 启动 PostgreSQL 和 Neo4j Enterprise 2026.11.0 评估版。可设置 `HOMEPILOT_GRAPH=desktop` 切换到本机 Desktop 实例。两个实例各自使用独立的 `homepilot` 图库。图谱使用 [Cypher 25 图类型](../../db/neo4j/001_graph_type.cypher)。下表包含已实现和规划中的路径。实际同步写入 OF_BRAND、DECLARES、CITES。SUPPORTS_PROTOCOL、SUPPORTS_PLATFORM、PAIRS_WITH 已定义端点和字段，尚未接入数据。其他路径待实现。当前 CITES 从目录证据按批次关联到设备，factId 使用 evidenceId，后续业务事实才使用 relation_evidence。
 
 图中 `Model` 表示可选规格，键为 (version, variantId)，额外保存 modelId。其余节点为 Brand、Protocol、Platform、Capability、Evidence，键均为版本加业务 ID。能力节点按服务、成员类别、成员代码区分。接口声明与已验证业务能力使用不同关系。
 

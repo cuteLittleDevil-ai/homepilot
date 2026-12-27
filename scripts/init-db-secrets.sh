@@ -6,6 +6,9 @@ set -C
 mkdir -p .secrets
 
 for file in postgres_password neo4j_auth; do
+    if [ "$file" = neo4j_auth ] && [ "${HOMEPILOT_GRAPH:-docker}" = desktop ]; then
+        continue
+    fi
     path=".secrets/$file"
     if [ -e "$path" ]; then
         if [ ! -f "$path" ] || [ ! -s "$path" ]; then
