@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Empty, Pagination, Segmented, Select, Spin, Tag } from 'antd'
 import { Graph, type IElementEvent, type NodeData } from '@antv/g6'
+import { DeviceRelations } from './DeviceRelations'
 import { useData } from './api'
 
 type Member = {
@@ -12,8 +13,8 @@ type Member = {
   status: string
   url: string
 }
-type Result = { model: string; name?: string; sku?: string; brand?: string; kind?: string; url?: string; spec: string; members: Member[] }
-type Model = { model: string; id: string; name?: string; version?: number; sku?: string }
+export type Result = { model: string; name?: string; sku?: string; brand?: string; kind?: string; url?: string; spec: string; members: Member[] }
+export type Model = { model: string; id: string; name?: string; version?: number; sku?: string }
 type Release = { release_id: number; is_current: boolean; graph_status: string }
 const kinds: Record<string, string> = { property: '属性', action: '动作', event: '事件' }
 const colors: Record<string, string> = { property: '#117e76', action: '#6954bd', event: '#b3640a' }
@@ -217,15 +218,16 @@ function Explore({ data }: { data: Result }) {
   )
 }
 
-function ModelPicker({ version }: { version: number }) {
+function ModelPicker({ version, relations }: { version: number; relations: boolean }) {
   const path = 'graph?version=' + version
   const { data: models, error } = useData<Model[]>(path)
   const [chosen, choose] = useState('')
   const id = chosen || models?.[0]?.id
-  const result = useData<Result>(id ? path + '&id=' + encodeURIComponent(id) : '')
+  const result = useData<Result>(!relations && id ? path + '&id=' + encodeURIComponent(id) : '')
   if (error) return <Alert type="error" title={error} />
   if (!models) return <Spin />
   if (!models.length) return <Empty description="暂无具备能力详情的规格" />
+  if (relations) return <DeviceRelations models={models} path={path} />
   return (
     <>
       <div className="toolbar">
@@ -256,6 +258,7 @@ function ModelPicker({ version }: { version: number }) {
 
 export default function GraphView() {
   const { data, error } = useData<Release[]>('releases')
+  const [mode, setMode] = useState('设备关系')
   const [choice, change] = useState<number>()
   if (error) return <Alert type="error" title={error} />
   if (!data) return <Spin />
@@ -264,6 +267,7 @@ export default function GraphView() {
   return (
     <section className="panel">
       <div className="toolbar">
+        <Segmented options={['设备关系', '单设备能力']} value={mode} onChange={setMode} />
         <Select
           style={{ width: 230 }}
           value={version}
@@ -277,10 +281,10 @@ export default function GraphView() {
           ]}
         />
         <small>
-          {version ? '已发布的设备能力与证据' : '采集声明仅供参考，不代表设备间兼容'}
+          {version ? '已发布声明' : '采集声明仅供参考'} · 共享能力不代表兼容或联动
         </small>
       </div>
-      <ModelPicker key={version} version={version} />
+      <ModelPicker key={version} version={version} relations={mode === '设备关系'} />
     </section>
   )
 }

@@ -1,0 +1,59 @@
+.relation-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 264px;
+  border: 1px solid #dee7ee;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.relation-scroll { overflow: auto; max-height: 650px; }
+.relation-map {
+  background: radial-gradient(#d9e3eb 1px, transparent 1px) 0 0/17px 17px, #f8fafc;
+}
+.relation-head, .relation-body { display: flex; position: relative; }
+.relation-head { position: sticky; top: 0; z-index: 1; background: #eef4f8; color: #445e75; font-size: 13px; line-height: 36px; }
+.relation-head div, .relation-column { flex: 1; min-width: 0; text-align: center; }
+.relation-column { display: flex; flex-direction: column; align-items: center; justify-content: space-around; }
+.relation-body svg { position: absolute; inset: 0; pointer-events: none; }
+.device-node {
+  position: relative;
+  width: 69%;
+  padding: 4px 6px;
+  color: #24435c;
+  background: white;
+  border: 1px solid #a7bfd2;
+  border-radius: 12px;
+  box-shadow: 0 3px 7px #1234520a;
+  font: inherit;
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+}
+.device-node b, .device-node span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.device-node span { margin-top: 2px; font-size: 11px; }
+.device-node i {
+  position: absolute;
+  left: -14px; top: 50%; transform: translate(-50%, -50%);
+  background: #e6eef6;
+  font: 600 12px/24px system-ui;
+  min-width: 24px;
+  border-radius: 14px;
+}
+.device-node:hover, .device-node[aria-pressed=true] {
+  background: #e2f7f3;
+  color: #056f64;
+  border-color: #078478;
+}
+.device-node[aria-pressed=true] i { background: #078478; color: white; }
+.device-node.center { color: white; background: #16324b; cursor: default; }
+.relation-view .inspector { max-height: 596px; overflow: auto; }
+.relation-view h3 { margin: 4px 0 12px; }
+.hop-detail { margin-top: 14px; font-size: 13px; }
+.hop-detail summary { cursor: pointer; color: #086d63; font-weight: 600; }
+.hop-detail summary span { display: block; color: #52677d; font-weight: 400; margin: 5px 0 10px; }
+.relation-proof { padding: 10px 0; font-size: 13px; border-top: 1px solid #e2e8ed; }
+.relation-proof b + div { margin-top: 3px; color: #52677d; font-size: 12px; }
+.relation-proof a { display: inline-block; margin: 5px 10px 0 0; color: #09776d; font-size: 12px; }
+@media (max-width: 1240px) {
+  .relation-view { grid-template-columns: minmax(0, 1fr); }
+  .relation-view .inspector { max-height: 320px; border-top: 1px solid #dee7ee; }
+}

@@ -187,7 +187,7 @@ const pages = [
     id: 'graph',
     title: '知识图谱',
     icon: ClusterOutlined,
-    hint: '按版本和设备追溯属性、事件与动作',
+    hint: '按共享能力探索设备关系，查看双方的规格证据',
     view: (rev: number) => (
       <Suspense fallback={<Spin />}>
         <GraphView key={rev} />
