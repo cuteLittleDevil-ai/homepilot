@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -192,9 +193,15 @@ func (s server) runRAG(c *gin.Context, path string) {
 		var codes []string
 		json.Unmarshal(response["capabilities"], &codes)
 		trace.Codes = len(codes)
-		if len(codes) == 0 {
+		route, model := graphRoute(req.Query, codes)
+		trace.Route = route
+		graph["model"] = model
+		if route == "skip" || route == "multiple" {
 			trace.Status = "skipped"
-			graph["message"] = "未识别到明确的能力条件。可尝试「双击和用电量」。"
+			graph["message"] = "未识别到型号或已知能力，可尝试「xiaomi.switch.pro3」或「双击」。"
+			if route == "multiple" {
+				graph["message"] = "请一次指定一个起始型号。"
+			}
 		} else if graphErr == nil {
 			var hits []struct{ Doc struct{ ID string } }
 			json.Unmarshal(response["hybrid"], &hits)
@@ -203,7 +210,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 				ids[i] = h.Doc.ID
 			}
 			trace.Hybrid = len(ids)
-			rows, e := catalog.CapabilityPaths(ctx, version, snapshot, codes, ids, req.TopK, trace.begin)
+			rows, e := catalog.CapabilityPaths(ctx, version, snapshot, catalog.GraphQuery{Route: route, Model: model, Codes: codes, Hybrid: ids, Limit: req.TopK}, trace.begin)
 			trace.begin("merge")
 			graphErr = e
 			if e == nil {
@@ -214,19 +221,29 @@ func (s server) runRAG(c *gin.Context, path string) {
 					if row["hybridRank"] == nil {
 						trace.Added++
 					}
-					id, _ := row["id"].(string)
-					digest, _ := row["digest"].(string)
-					if id == "" || digest == "" || (expected[id] != "" && expected[id] != digest) {
+					valid := addGraphVersion(expected, row)
+					for _, raw := range edges {
+						edge, _ := raw.(map[string]any)
+						if route == "related" {
+							src, _ := edge["source"].(map[string]any)
+							valid = valid && addGraphVersion(expected, src)
+						}
+					}
+					if !valid {
 						c.JSON(409, gin.H{"error": "图谱与索引证据不一致，请重新构建索引"})
 						return
 					}
-					expected[id] = digest
-					delete(row, "digest")
 				}
 				graph["rows"] = rows
 				if len(rows) == 0 {
 					trace.Status = "empty"
 					graph["message"] = "此快照没有匹配的能力声明。"
+					if model != "" {
+						graph["message"] = "当前快照未找到该型号。"
+					}
+					if route == "related" {
+						graph["message"] = "未找到起始型号或没有其他型号共享所查能力。"
+					}
 				}
 			}
 		}
@@ -329,6 +346,7 @@ func (s server) indexStatus(c *gin.Context) {
 // Each boundary closes the preceding interval. Neo4j retries append to the
 // sequence, so the children cover the graph stage exactly once.
 type graphTrace struct {
+	Route    string      `json:"route"`
 	Status   string      `json:"status"`
 	Version  string      `json:"version"`
 	Codes    int         `json:"codes"`
@@ -350,4 +368,41 @@ func (t *graphTrace) begin(name string) {
 	now := time.Now()
 	t.Steps = append(t.Steps, graphStep{t.phase, now.Sub(t.since).Seconds() * 1000})
 	t.since, t.phase = now, name
+}
+
+var miotModel = regexp.MustCompile(`(?i)\b[a-z][a-z0-9_-]*[.][a-z0-9_-]+[.][a-z0-9_-]+(?:[.][a-z0-9_-]+)*\b`)
+
+func graphRoute(query string, codes []string) (string, string) {
+	models := miotModel.FindAllString(strings.ToLower(query), -1)
+	if len(models) == 0 {
+		if len(codes) > 0 {
+			return "capability", ""
+		}
+		return "skip", ""
+	}
+	for _, m := range models[1:] {
+		if m != models[0] {
+			return "multiple", ""
+		}
+	}
+	for _, word := range []string{"相似", "类似", "相同能力", "相同的能力", "共同能力", "共享", "同样", "其他型号", "其它型号", "其他设备", "其它设备", "关联扩展", "哪些型号", "哪些设备", "一样"} {
+		if strings.Contains(query, word) {
+			return "related", models[0]
+		}
+	}
+	if len(codes) > 0 {
+		return "combined", models[0]
+	}
+	return "model", models[0]
+}
+
+func addGraphVersion(expected map[string]string, row map[string]any) bool {
+	id, _ := row["id"].(string)
+	digest, _ := row["digest"].(string)
+	if id == "" || digest == "" || (expected[id] != "" && expected[id] != digest) {
+		return false
+	}
+	expected[id] = digest
+	delete(row, "digest")
+	return true
 }

@@ -5,15 +5,34 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strconv"
 	"strings"
 
 	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
 )
 
-// CapabilityPaths returns only cited declarations. A channel repeated on several
-// switches contributes once per capability code to the coverage score.
-func CapabilityPaths(ctx context.Context, version int64, snapshot string, codes, hybrid []string, limit int, begin func(string)) ([]map[string]any, error) {
+type GraphQuery struct {
+	Route, Model  string
+	Codes, Hybrid []string
+	Limit         int
+}
+
+// Only declarations backed by a citation from the same model and snapshot count.
+// Model lookup keeps a known product even when the requested declaration is absent.
+const modelLookup = `CYPHER 25
+ MATCH (m:Model {version:$v})-[:CITES {version:$v}]->(p:Evidence {version:$v,kind:'rag-product',locator:$snapshot})
+ WHERE toLower(m.modelId)=$model
+ OPTIONAL MATCH (m)-[r:DECLARES {version:$v}]->(a:Capability {version:$v}),
+ (m)-[:CITES {version:$v}]->(e:Evidence {version:$v,kind:'capability'})
+ WHERE e.evidenceId=r.evidenceId AND (size($codes)=0 OR last(split(a.capabilityId,'.')) IN $codes)
+ WITH m,p,a,e,r ORDER BY a.capabilityId,r.siid,r.iid
+ WITH m,p,collect(CASE WHEN e IS NULL THEN null ELSE {capability:a.capabilityId,key:e.locator,url:e.url} END) AS edges,
+ head([i IN range(0,size($hybrid)-1) WHERE $hybrid[i]=m.variantId | i+1]) AS hybridRank
+ RETURN p.evidenceId AS digest,m.variantId AS id,m.name AS name,m.modelId AS model,p.url AS url,edges,hybridRank
+ ORDER BY size(edges) DESC, hybridRank ASC, id ASC LIMIT $limit`
+
+func CapabilityPaths(ctx context.Context, version int64, snapshot string, q GraphQuery, begin func(string)) ([]map[string]any, error) {
 	begin("driver")
 	driver, err := graphDriver()
 	if err != nil {
@@ -39,32 +58,77 @@ func CapabilityPaths(ctx context.Context, version int64, snapshot string, codes,
 		if _, err = ready.Consume(ctx); err != nil {
 			return nil, err
 		}
+		params := map[string]any{"v": version, "snapshot": snapshot, "codes": q.Codes, "hybrid": q.Hybrid, "limit": q.Limit, "model": q.Model, "shared": []string{}}
+		run := func(query string) ([]map[string]any, error) {
+			res, err := tx.Run(ctx, query, params)
+			if err != nil {
+				return nil, err
+			}
+			begin("records")
+			rows := make([]map[string]any, 0, q.Limit)
+			for res.Next(ctx) {
+				rows = append(rows, res.Record().AsMap())
+			}
+			return rows, res.Err()
+		}
+		if q.Model == "" {
+			begin("paths")
+			return run(capabilityLookup)
+		}
+		begin("model")
+		seeds, err := run(modelLookup)
+		if err != nil || q.Route != "related" || len(seeds) == 0 {
+			return seeds, err
+		}
+		begin("expand")
+		shared := map[string]map[string]any{}
+		ids := []string{}
+		for _, seed := range seeds {
+			for _, raw := range seed["edges"].([]any) {
+				edge := raw.(map[string]any)
+				code := edge["capability"].(string)
+				if strings.HasPrefix(code, "device-information.") || shared[code] != nil {
+					continue
+				}
+				ids = append(ids, code)
+				shared[code] = map[string]any{"key": edge["key"], "url": edge["url"], "id": seed["id"], "digest": seed["digest"]}
+			}
+		}
+		if len(ids) == 0 {
+			return []map[string]any{}, nil
+		}
+		params["shared"] = ids
 		begin("paths")
-		res, err := tx.Run(ctx, `CYPHER 25
+		matches, err := run(capabilityLookup)
+		if err != nil {
+			return nil, err
+		}
+		begin("evidence")
+		for _, m := range matches {
+			for _, raw := range m["edges"].([]any) {
+				edge := raw.(map[string]any)
+				edge["source"] = maps.Clone(shared[edge["capability"].(string)])
+			}
+		}
+		return matches, nil
+	})
+	return rows, err
+}
+
+const capabilityLookup = `CYPHER 25
  MATCH (m:Model {version:$v})-[r:DECLARES {version:$v}]->(a:Capability {version:$v})
- WHERE last(split(a.capabilityId,'.')) IN $codes
+ WHERE ($model='' AND last(split(a.capabilityId,'.')) IN $codes)
+ OR ($model<>'' AND toLower(m.modelId)<>$model AND a.capabilityId IN $shared)
  MATCH (m)-[:CITES {version:$v}]->(e:Evidence {version:$v,kind:'capability'})
  WHERE e.evidenceId = r.evidenceId
  MATCH (m)-[:CITES {version:$v}]->(p:Evidence {version:$v,kind:'rag-product',locator:$snapshot})
- WITH m,p, last(split(a.capabilityId,'.')) AS code, a,r,e ORDER BY a.capabilityId,r.siid,r.iid
+ WITH m,p, CASE WHEN $model='' THEN last(split(a.capabilityId,'.')) ELSE a.capabilityId END AS code, a,r,e ORDER BY a.capabilityId,r.siid,r.iid
  WITH m,p,code,head(collect({capability:a.capabilityId,key:e.locator,url:e.url})) AS edge
  ORDER BY code
  WITH m,p,collect(edge) AS edges,
  head([i IN range(0,size($hybrid)-1) WHERE $hybrid[i]=m.variantId | i+1]) AS hybridRank
  RETURN p.evidenceId AS digest,m.variantId AS id,m.name AS name,m.modelId AS model,edges,hybridRank
- ORDER BY size(edges) DESC, hybridRank ASC, id ASC LIMIT $limit`, map[string]any{"v": version, "snapshot": snapshot, "codes": codes, "hybrid": hybrid, "limit": limit})
-		if err != nil {
-			return nil, err
-		}
-		begin("records")
-		rows := make([]map[string]any, 0, limit)
-		for res.Next(ctx) {
-			rows = append(rows, res.Record().AsMap())
-		}
-		return rows, res.Err()
-	})
-	return rows, err
-}
+ ORDER BY size(edges) DESC, hybridRank ASC, id ASC LIMIT $limit`
 
 var ErrPreviewMissing = errors.New("preview snapshot not built")
 

@@ -173,3 +173,36 @@ func TestRAGGraphTrace(t *testing.T) {
 		t.Fatal(diff)
 	}
 }
+
+func TestRAGGraphRoutes(t *testing.T) {
+	const model = "xiaomi.switch.pro3"
+	for _, tc := range []struct {
+		query        string
+		codes        []string
+		route, model string
+	}{
+		{"XIAOMI.SWITCH.PRO3", nil, "model", model},
+		{"双击", []string{"double-click"}, "capability", ""},
+		{"请问xiaomi.switch.pro3支持双击吗", []string{"double-click"}, "combined", model},
+		{"与 xiaomi.switch.pro3 一样支持双击的其他设备", []string{"double-click"}, "related", model},
+		{"xiaomi.sensor_occupy.03 相似产品", nil, "related", "xiaomi.sensor_occupy.03"},
+		{"xiaomi.switch.pro3 和 xiaomi.switch.pro2", nil, "multiple", ""},
+		{"zzzz", nil, "skip", ""},
+	} {
+		route, id := graphRoute(tc.query, tc.codes)
+		if route != tc.route || id != tc.model {
+			t.Errorf("%s: %s %s", tc.query, route, id)
+		}
+	}
+}
+
+func TestRAGGraphSourceVersion(t *testing.T) {
+	expected := map[string]string{"target": "v"}
+	source := map[string]any{"id": "source", "digest": "first"}
+	if !addGraphVersion(expected, source) || source["digest"] != nil || expected["source"] != "first" {
+		t.Fatal(source, expected)
+	}
+	if addGraphVersion(expected, map[string]any{"id": "source", "digest": "changed"}) || addGraphVersion(expected, nil) {
+		t.Fatal("accepted conflicting or missing evidence")
+	}
+}

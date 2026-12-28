@@ -3,7 +3,12 @@ import { Button, Drawer, Empty, Select, Tag } from 'antd'
 import { FieldTimeOutlined } from '@ant-design/icons'
 
 type Stage = { name: string; ms: number }
+export const routes = {
+  model: '型号查询', capability: '能力查询', combined: '型号与能力核验', related: '关联扩展',
+  skip: '未识别查询条件', multiple: '多个起始型号',
+}
 type GraphTrace = {
+  route?: keyof typeof routes
   status: 'ok' | 'empty' | 'skipped' | 'missing' | 'failed'
   version: string; codes: number; hybrid: number; products: number; edges: number; added: number
   steps: Stage[]
@@ -127,22 +132,23 @@ function Breakdown({run}: {run: Run}) {
 }
 
 const graphLabels: Record<string, string> = {
-  prepare: '整理能力条件与 Hybrid 名次', driver: '创建驱动与只读会话',
+  model: '定位型号并查询声明', expand: '筛选可用于扩展的能力', evidence: '关联两端的声明证据',
+  prepare: '识别查询路径与整理候选', driver: '创建驱动与只读会话',
   transaction: '连接 Neo4j，开启读事务', snapshot: '核对图版本与快照',
   paths: '提交能力路径与排序查询', records: '读取并解析返回记录',
   finish: '结束事务与资源处理', merge: '整理图谱响应与待核验证据',
 }
 const graphStates = {
-  ok: '查询完成', empty: '未命中能力声明', skipped: '未识别到明确能力，跳过 Neo4j',
+  ok: '查询完成', empty: '无匹配结果', skipped: '跳过 Neo4j',
   missing: '快照尚未建图', failed: '图谱调用失败',
 }
 function GraphDetails({trace, total}: {trace: GraphTrace; total: number}) {
   const success = trace.status === 'ok'
   const slowest = trace.steps.reduce((best, step) => Math.max(best, step.ms), 0)
   return <details className="rag-graph-trace" open>
-    <summary>图谱调用过程 · {graphStates[trace.status]}</summary>
+    <summary>图谱调用过程 · {trace.route && routes[trace.route] + " · "}{graphStates[trace.status]}</summary>
     {trace.status !== 'skipped' && <>
-      <small>预览版 {trace.version} · {trace.codes} 项能力 · Hybrid 前 {trace.hybrid} 名</small>
+      <small>预览版 {trace.version} · {trace.codes} 项指定能力 · Hybrid 前 {trace.hybrid} 名</small>
       {success && <div className="rag-graph-counts">命中 {trace.products} 件商品 · {trace.edges} 条声明 · 图谱额外召回 {trace.added} 件</div>}
     </>}
     {trace.steps.map((step, i) => <div key={i} className="rag-graph-step">
@@ -151,8 +157,11 @@ function GraphDetails({trace, total}: {trace: GraphTrace; total: number}) {
         background: step.ms === slowest ? '#d47a19' : undefined}} /></div>
       <span>{duration(step.ms)}</span>
     </div>)}
-    {trace.steps.some(step => step.name === 'paths') &&
-      <small>型号 → 声明能力（DECLARES）→ 按证据 ID 核对同一型号的引用（CITES）。按能力覆盖数排序，同分参考 Hybrid 名次。</small>}
+    {trace.status !== 'skipped' && <small>{trace.route === 'related'
+      ? '起始型号 → 共享能力 → 其他型号，按共享能力数排序，核对两端证据。'
+      : trace.route === 'model' ? '精确型号 → 全部通道声明 → 原始证据。'
+      : trace.route === 'combined' ? '精确型号 → 指定能力 → 各通道证据。'
+      : '指定能力 → 声明该能力的型号 → 原始证据。按覆盖数排序，同分参考 Hybrid 名次。'}</small>}
     <small>分项已计入图谱总耗时。{trace.status !== 'skipped' && '驱动按需读取结果，查询执行时间可能分布在提交和读取两步。'}</small>
   </details>
 }

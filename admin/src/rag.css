@@ -56,3 +56,5 @@
   .rag-graph-trace { margin-left: 0; }
   .rag-graph-step { grid-template-columns: 1fr 72px; }
 }
+.rag-declaration { margin-top: 9px; font-size: 13px; overflow-wrap: anywhere; }
+.rag-declaration summary { cursor: pointer; color: #12665f; }
