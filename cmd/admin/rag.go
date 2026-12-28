@@ -76,7 +76,7 @@ func (s server) compareRAG(c *gin.Context) {
 		return
 	}
 	if err != nil || !json.Valid(result) {
-		c.JSON(503, gin.H{"error": "本地检索失败，请按 README 检查 Python 环境和 BGE 模型"})
+		c.JSON(503, gin.H{"error": "本地检索失败，请检查 Python 依赖、BGE 模型及 Qdrant 索引目录是否可写或被占用"})
 		return
 	}
 	c.Data(200, "application/json", result)

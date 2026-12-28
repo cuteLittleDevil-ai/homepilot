@@ -13,7 +13,7 @@ class CompareTest(unittest.TestCase):
         ]
         self.request = dict(query="x02", topK=2, products=self.products)
 
-    @patch("compare.cosine", return_value=[.9, .8, .7])
+    @patch("compare.cosine", return_value=([.9, .8, .7], 3))
     def test_fusion_and_distinct_products(self, _):
         result = compare.compare(self.request)
         self.assertEqual([r["doc"]["id"] for r in result["vector"]], ["1", "2"])
@@ -26,11 +26,16 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(len(other["hybrid"]), 1)
         self.assertEqual(other["hybrid"][0]["bmDoc"]["member"]["code"], "double-click")
 
-    @patch("compare.cosine", return_value=[.1, .1, .1])
+    @patch("compare.cosine", return_value=([.1, .1, .1], 0))
     def test_no_keyword_hit(self, _):
         result = compare.compare(dict(self.request, query="ZZZZ"))
         self.assertEqual(result["vector"], result["hybrid"])
         self.assertTrue(all(r["bmRank"] is None for r in result["hybrid"]))
+
+    def test_price_is_not_an_embedding_input(self):
+        before = list(compare.chunks(self.products))
+        self.products[0]["priceFen"] = 9900
+        self.assertEqual(list(compare.chunks(self.products)), before)
 
     def test_empty_and_invalid(self):
         for change in [dict(products=[]), dict(query=" "), dict(topK=0), dict(topK=11)]:

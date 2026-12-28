@@ -49,3 +49,6 @@ go.work.sum
 # Local retrieval runtime and model weights
 /.venv/
 /.models/
+
+# Rebuildable local Qdrant index
+/.rag/

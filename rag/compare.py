@@ -5,7 +5,10 @@ import json
 import math
 import re
 import sys
+from pathlib import Path
 from time import perf_counter
+
+import vector_index
 
 MODEL = "bge-small-zh-v1.5"
 # Search aliases only, never evidence of automation or pairing support.
@@ -59,18 +62,20 @@ def cosine(query, docs):
     from transformers import AutoModel, AutoTokenizer
 
     torch.set_num_threads(4)
-    path = ".models/" + MODEL
+    path = Path(".models") / MODEL
+    revision = vector_index.fingerprint(path)
     tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
     model = AutoModel.from_pretrained(path, local_files_only=True, use_safetensors=True).eval()
-    texts = ["为这个句子生成表示以用于检索相关文章：" + query] + [d["text"] for d in docs]
-    batches = []
-    with torch.inference_mode():
-        for i in range(0, len(texts), 32):
-            inputs = tokenizer(texts[i:i+32], padding=True, truncation=True,
-                               max_length=512, return_tensors="pt")
-            batches.append(model(**inputs).last_hidden_state[:, 0])
-        v = torch.nn.functional.normalize(torch.cat(batches))
-        return (v[1:] @ v[0]).tolist()
+
+    @torch.inference_mode()
+    def encode(texts):
+        inputs = tokenizer(texts, padding=True, truncation=True,
+                           max_length=512, return_tensors="pt")
+        cls = model(**inputs).last_hidden_state[:, 0]
+        return torch.nn.functional.normalize(cls).tolist()
+
+    return vector_index.search(".rag/qdrant", revision, [d["text"] for d in docs],
+                               "为这个句子生成表示以用于检索相关文章：" + query, encode)
 
 
 def rank(docs, scores, positive=False):
@@ -89,7 +94,7 @@ def compare(request):
         raise ValueError("invalid dataset, query or topK")
     snapshot = sha256(json.dumps(docs, sort_keys=True).encode()).hexdigest()
     start = perf_counter()
-    dense = cosine(query, docs)
+    dense, encoded = cosine(query, docs)
     vector = rank(docs, dense)
     middle = perf_counter()
     sparse = bm25(query, docs)
@@ -104,6 +109,7 @@ def compare(request):
     hybrid = sorted(rows, key=lambda row: -row["rrf"])
     end = perf_counter()
     return dict(snapshot=snapshot, model=MODEL, count=len(products), chunks=len(docs),
+                vectors=len({d["text"] for d in docs}), encoded=encoded,
                 vector=rows[:k], hybrid=hybrid[:k], vectorMs=round(1000*(middle-start)),
                 extraMs=round(1000*(end-middle), 2))
 

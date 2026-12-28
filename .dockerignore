@@ -2,3 +2,5 @@
 .env
 .git
 .tmp
+
+.rag

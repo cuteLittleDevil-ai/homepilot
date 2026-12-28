@@ -23,6 +23,7 @@ type Hit = {
 }
 type Result = {
   model: string; snapshot: string; count: number; chunks: number
+  vectors: number; encoded: number
   vectorMs: number; extraMs: number; vector: Hit[]; hybrid: Hit[]
 }
 const examples = ['哪些开关可以查看用电量？', 'xiaomi.switch.pro3', '人体存在状态', '哪些设备支持双击？']
@@ -107,9 +108,10 @@ export function RagLab() {
     <div className="rag-meta">
       <Tag color="cyan">已审核采集预览</Tag>
       {data && <span title={data.snapshot}>快照 {data.snapshot.slice(0, 10)} · {data.count} 个商品 · {data.chunks} 条文本 · {data.model}</span>}
+      {data && <Tag color="blue">Qdrant · {data.vectors} 个向量 · 复用 {data.vectors - data.encoded} · 新建 {data.encoded}</Tag>}
       <small>仅对比召回，排名不能证明兼容性或自动化支持。</small>
     </div>
-    {busy && <Alert type="info" showIcon title="正在本地加载模型，计算向量和关键词排名…" />}
+    {busy && <Alert type="info" showIcon title="正在本地加载模型、同步向量索引并计算排名…" />}
     {data && <div className="rag-grid">
       <Ranking rows={data.vector} hybrid={false} time={'含模型加载 ' + data.vectorMs + ' ms'} />
       <Ranking rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
