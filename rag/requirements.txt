@@ -2,3 +2,5 @@ torch==2.7.0
 transformers==4.51.3
 numpy>=1.26,<3
 qdrant-client==1.21.0
+fastapi==0.169.1
+uvicorn==0.58.0

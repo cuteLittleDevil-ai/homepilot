@@ -37,3 +37,7 @@
   .rag-step { grid-template-columns: 1fr 74px 45px; gap: 4px; font-size: 12px; }
   .rag-track { display: none; }
 }
+.rag-startup { padding: 10px 14px; border-radius: 8px; color: #12665f; background: #eaf8f5; margin: 12px 0; font-size: 13px; }
+.rag-startup summary { cursor: pointer; font-weight: 600; }
+.rag-startup div { display: flex; justify-content: space-between; padding: 2px 0; }
+.rag-startup p { margin: 8px 0; }

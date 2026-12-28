@@ -116,9 +116,9 @@ export function RagLab() {
       {data && <Tag color="blue">Qdrant · {data.vectors} 个向量 · 复用 {data.vectors - data.encoded} · 新建 {data.encoded}</Tag>}
       <small>仅对比召回，排名不能证明兼容性或自动化支持。</small>
     </div>
-    {busy && <Alert type="info" showIcon title="正在本地加载模型、同步向量索引并计算排名…" />}
+    {busy && <Alert type="info" showIcon title="正在同步向量索引并计算排名…" />}
     {data && <div className="rag-grid">
-      <Ranking onTime={timing.showLatest} rows={data.vector} hybrid={false} time={'含模型加载 ' + data.vectorMs + ' ms'} />
+      <Ranking onTime={timing.showLatest} rows={data.vector} hybrid={false} time={'向量检索 ' + data.vectorMs + ' ms'} />
       <Ranking onTime={timing.showLatest} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
     </div>}
     <small>两路均按商品去重。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>

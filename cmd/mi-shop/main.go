@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -74,7 +75,7 @@ func main() {
 		return raw, err
 	}
 	if err := collect(ctx, o, fetch); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		slog.Error("mi-shop failed", "error", err)
 		os.Exit(1)
 	}
 }

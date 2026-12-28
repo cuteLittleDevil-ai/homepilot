@@ -22,7 +22,7 @@ help:
 	  'make sync-shop   对比最新商城快照：新商品留待审核，已有商品仅记录价格变化历史' \
 	  'make collect-community  拉取开源社区对照表（XiaomiGateway3 DEVICES.md）用于辅助映射' \
 	  'make import   把 OUT 中的快照导入 PostgreSQL 待审核区' \
-	  'make run      构建前后端并启动管理页面，默认 PORT=8090，需先启动 PostgreSQL'
+	  'make run      构建前后端并启动管理页面，默认 PORT=8090，需先启动 PostgreSQL，有本地模型时自动启动 RAG 服务'
 
 build: admin collector importer graph-builder mi-shop shop-sync frontend
 
@@ -48,6 +48,7 @@ import: importer
 	"$(BIN_DIR)/importer" -dir "$$OUT"
 
 run: admin frontend
+	@if [ -f .models/bge-small-zh-v1.5/model.safetensors ]; then docker compose up -d --build --wait rag; fi
 	"$(BIN_DIR)/admin" -port "$$PORT"
 
 collect-mi: mi-shop

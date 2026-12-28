@@ -3,19 +3,24 @@ import { Button, Drawer, Empty, Select, Tag } from 'antd'
 import { FieldTimeOutlined } from '@ant-design/icons'
 
 type Stage = { name: string; ms: number }
+type Startup = {
+  startupMs: number; stages: Stage[]
+  bgeDeltaMB: number; weightsMB: number; rssMB: number
+}
 export type TimedResult = {
-  timing: { sqlMs: number; processMs: number; serverMs: number }
+  startup: Startup
+  timing: { sqlMs: number; serviceMs: number; serverMs: number }
   stages: Stage[]
   snapshot: string; model: string; encoded: number; vectors: number
 }
 type Run = {
   at: number; total: number; topK: number; stages: Stage[]
-  snapshot?: string; model?: string; encoded?: number; vectors?: number
+  startup?: Startup; snapshot?: string; model?: string; encoded?: number; vectors?: number
 }
 const key = 'homepilot.rag.timings.v1'
 const labels: Record<string, string> = {
   sql: 'PostgreSQL 取数', imports: 'Python 依赖与输入', documents: '生成文本与快照',
-  torch: '加载 PyTorch', transformers: '加载 Transformers', fingerprint: '计算模型指纹',
+  service: '检索服务通信与处理', warmup: 'BGE 推理预热', torch: '加载 PyTorch', transformers: '加载 Transformers', fingerprint: '计算模型指纹',
   tokenizer: '加载分词器', model: '加载 BGE 模型', connect: '连接 Qdrant',
   scan: '检查向量索引', sync: '增量编码与同步', query: '问题向量化',
   search: 'Qdrant 相似度查询', rank: '向量结果整理与去重', bm25: 'BM25 关键词排名',
@@ -29,6 +34,8 @@ function loadHistory(): Run[] {
     const saved = JSON.parse(localStorage.getItem(key) || '[]')
     if (Array.isArray(saved)) return saved.filter(r => Number.isFinite(r?.at) &&
       Number.isFinite(r.total) && Array.isArray(r.stages) &&
+      (!r.startup || (Number.isFinite(r.startup.startupMs) && Array.isArray(r.startup.stages) &&
+        r.startup.stages.every((s: Stage) => typeof s?.name === 'string' && Number.isFinite(s.ms)))) &&
       r.stages.every((s: Stage) => typeof s?.name === 'string' && Number.isFinite(s.ms))).slice(0, 20)
   } catch { /* Private browsing or invalid storage. */ }
   return []
@@ -37,13 +44,13 @@ function loadHistory(): Run[] {
 function measure(total: number, topK: number, result?: TimedResult): Run {
   const base = { at: Date.now(), total, topK }
   if (!result) return { ...base, stages: [] }
-  const { sqlMs, processMs, serverMs } = result.timing
+  const { sqlMs, serviceMs, serverMs } = result.timing
   const { snapshot, model, encoded, vectors } = result
   const pythonMs = result.stages.reduce((sum, s) => sum + s.ms, 0)
-  return { ...base, snapshot, model, encoded, vectors, stages: [
+  return { ...base, startup: result.startup, snapshot, model, encoded, vectors, stages: [
     { name: 'sql', ms: sqlMs }, ...result.stages,
-    { name: 'process', ms: Math.max(0, processMs - pythonMs) },
-    { name: 'go', ms: Math.max(0, serverMs - sqlMs - processMs) },
+    { name: 'service', ms: Math.max(0, serviceMs - pythonMs) },
+    { name: 'go', ms: Math.max(0, serverMs - sqlMs - serviceMs) },
     { name: 'browser', ms: Math.max(0, total - serverMs) },
   ] }
 }
@@ -87,8 +94,14 @@ function Breakdown({run}: {run: Run}) {
     </div>
     {!peak ? <p>请求失败，仅记录从发起请求到收到错误的耗时。</p> : <>
       <small>{run.model} · 快照 {run.snapshot?.slice(0,10)} · {run.vectors} 个向量 · 新建 {run.encoded}</small>
+      {run.startup && <details className="rag-startup">
+        <summary>服务启动 {duration(run.startup.startupMs)} · BGE 内存增量 {run.startup.bgeDeltaMB} MB</summary>
+        <p>启动时一次性加载，不计入本次请求。内存增量为加载分词器、模型及预热前后的进程常驻内存差值。</p>
+        <p>模型参数 {run.startup.weightsMB} MB · 启动后进程总计 {run.startup.rssMB} MB</p>
+        {run.startup.stages.map(s => <div key={s.name}><span>{s.name === 'imports' ? 'Python 依赖' : labels[s.name]}</span>{duration(s.ms)}</div>)}
+      </details>}
       {run.stages.map((s,i) => <div key={s.name}>
-        {s.name === 'process' && <div className="rag-residual">其余开销 · 按各层耗时差额计算</div>}
+        {(s.name === 'process' || s.name === 'service') && <div className="rag-residual">其余开销 · 按各层耗时差额计算</div>}
         <div className={'rag-step' + (s === peak ? ' peak' : '')}>
           <span>{i < run.stages.length - 3 && <small>{String(i+1).padStart(2,'0')}</small>}{labels[s.name]}</span>
           <div className="rag-track"><div style={{width:share(s)+'%'}} /></div>

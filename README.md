@@ -1,12 +1,12 @@
 # HomePilot
 
-本地智能家居导购项目。默认用 Docker Compose 启动 PostgreSQL 17、Qdrant 1.21.0 和 Neo4j Enterprise 2026.11.0，使用 Cypher 25 Graph Types。HomePilot 源码使用 MIT 许可，Neo4j 由 Docker 从官方镜像拉取，许可独立。
+本地智能家居导购项目。默认用 Docker Compose 启动 PostgreSQL 17、Qdrant 1.21.0、常驻 BGE 检索服务和 Neo4j Enterprise 2026.11.0，使用 Cypher 25 Graph Types。HomePilot 源码使用 MIT 许可，Neo4j 由 Docker 从官方镜像拉取，许可独立。
 
 ## 启动开发数据库
 
 Docker 图服务仅用于内部评估。请先阅读 [Neo4j 评估协议](https://neo4j.com/legal-terms/software-eval-agreement/)。评估期通常从协议生效起算 30 天，具体以适用条款为准。不要用于生产、对外提供服务或在到期后继续使用。重新创建容器不会重置许可期限。
 
-需要 Docker Compose v2、POSIX shell、OpenSSL 和 Go 1.26+。同意评估协议后，在仓库根目录执行。已有本地凭据时跳过第一行。
+需要 Docker Compose v2、POSIX shell、OpenSSL 和 Go 1.26+。启动全部服务需按下文「RAG 实验室」准备本地模型。同意评估协议后，在仓库根目录执行。已有本地凭据时跳过第一行。
 
 ```sh
 sh scripts/init-db-secrets.sh
@@ -18,6 +18,7 @@ NEO4J_ACCEPT_LICENSE_AGREEMENT=eval docker compose up -d --wait
 | 服务 | 本机连接 | 数据库 / 用户 |
 | --- | --- | --- |
 | PostgreSQL 17 | `127.0.0.1:5432` | `homepilot` / `homepilot` |
+| [检索服务状态](http://127.0.0.1:8000/status) | `127.0.0.1:8000` | FastAPI 单进程 |
 | [Qdrant Dashboard](http://127.0.0.1:6333/dashboard) | `127.0.0.1:6333` | 集合 `homepilot_bge_512` |
 | [Neo4j Browser](http://127.0.0.1:17474/) | `bolt://127.0.0.1:17687` | `homepilot` / `neo4j` |
 
@@ -140,33 +141,40 @@ go run ./cmd/admin
 
 ### RAG 实验室
 
-使用 `docker compose up -d --wait postgres qdrant` 启动实验室所需的数据库，准备已审核且已确认的商品。已有 PostgreSQL 时可单独执行 `docker compose up -d --wait qdrant`。实验室只读采集区，未关联商品使用商品名称、SKU 和商城规格 ID，已关联商品使用国行映射、技术型号和已审核的 MIoT 声明。没有发布版本也能运行。检索不会发布数据或写入图谱。
+准备已审核且已确认的商品。实验室只读 PostgreSQL 采集区，未关联商品使用商品名称、SKU 和商城规格 ID，已关联商品使用国行映射、技术型号和已审核的 MIoT 声明。没有发布版本也能运行。检索不会发布数据或写入图谱。
 
-首次使用需要 Python 3.11 和本地 BGE 中文模型。从本机已有的 bge-small-zh-v1.5 目录复制完整的分词器、配置和 model.safetensors 到项目根目录下的 `.models/bge-small-zh-v1.5/`。在项目根目录执行以下命令，已有虚拟环境时跳过第一行。
+将本地 bge-small-zh-v1.5 的分词器、配置和 model.safetensors 放在项目根目录下的 `.models/bge-small-zh-v1.5/`，Docker 只读挂载。无需在宿主机安装 Python 推理环境。首次构建会下载镜像和依赖，模型仅从本地加载。
 
 ```sh
-uv venv --python 3.11 .venv
-uv pip install -r rag/requirements.txt
+docker compose up -d --wait postgres
 make run
 ```
 
-打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，选择示例或输入问题，点击「开始对比」。模型权重和虚拟环境不入 Git。Go 后台通过标准输入将同一批资料交给本地 Python 进程。模型缺失时返回错误，不调用云端服务。
+检测到模型权重时，`make run` 自动构建并等待 `rag` 和 Qdrant 就绪，再启动 Go 管理后台。没有权重时仍可启动采集和审核页面。单独启动或更新检索服务可运行 `docker compose up -d --build --wait rag`。更换模型文件后执行 `docker compose restart rag` 重新加载。退出 Go 后容器保持运行，可用 `docker compose stop rag` 释放模型内存。
+
+打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，选择示例并点击「开始对比」。Go 通过 HTTP 向单进程 FastAPI 服务发送同一份资料，每次检索复用模型、分词器和 Qdrant 客户端。服务仅绑定主机回环地址，内部 POST 接口需要 `X-HomePilot: admin` 请求头，不应对外开放。`GET /health` 检查进程就绪，`GET /status` 查看启动数据，`POST /embed` 编码文本，`POST /search` 按审核快照同步索引并检索。
+
+启动时，`docker compose logs rag` 和 Go 的 `slog` 输出 BGE 加载与预热前后的常驻内存（RSS）差值、模型参数字节数和启动后 Python 进程总 RSS。单位 MB 为 1,000,000 字节。差值含分词器、运行时分配及预热开销，进程总量还包含 PyTorch 等依赖。均为启动时采样，不代表运行峰值。
 
 每个商品生成一条基础文本，每项能力另生成一条带商品标识的文本。部分能力附有中文检索别名，仅供匹配。两路各自按商品保留得分最高的文本，Vector 按 BGE 向量余弦相似度排序，Hybrid 用 RRF 合并向量和 BM25 排名（常数 60）。BM25 使用中文相邻双字和完整英文型号，无命中时不贡献分数。并列时保留向量次序。检索只展示候选与来源，不生成购买建议。
 
-实验室通过本机 REST 接口 `127.0.0.1:6333` 访问 Qdrant。打开 [Dashboard](http://127.0.0.1:6333/dashboard) 查看集合，或通过 [readyz](http://127.0.0.1:6333/readyz) 检查服务。该开发服务没有配置认证，只绑定主机回环地址，请勿对外开放。
+检索容器通过 Compose 内网 `qdrant:6333` 访问 Qdrant。打开 [Dashboard](http://127.0.0.1:6333/dashboard) 查看集合，或通过 [readyz](http://127.0.0.1:6333/readyz) 检查服务。该开发服务没有配置认证，只绑定主机回环地址，请勿对外开放。
 
 Docker 命名卷 `qdrant_data` 挂载在 `/qdrant/storage`。第一次查询从 PostgreSQL 重新构建专用集合 `homepilot_bge_512`，保留旧版 `.rag/qdrant/` 目录，不读取旧索引。集合只存向量和文本指纹生成的 ID，请勿混入其他数据。服务不可用时检索报错，恢复服务后可重试。
 
 每次查询读取当前审核数据，按模型指纹和检索文本复用向量。相同文本共享一个向量，新增或变化的文本才需要编码，不再引用的向量在下次非空同步时移除。更换模型权重或分词器会触发重新编码。价格不进入检索文本，调价无需更新向量，当前实验室也不做预算过滤。
 
-每次仍会加载模型、编码问题并取回全量相似度做商品去重。页面显示内容摘要，便于判断两次数据是否相同，不保存历史快照。Vector 耗时含模型加载和文档编码，Hybrid 展示复用向量后的额外开销，两栏均含各自检索阶段的开销，Vector 包括 Qdrant 调用，两栏都不含 PostgreSQL 取数和浏览器耗时。当前适合小规模实验。后续阶段见 [路线图](ROADMAP.md)。
+每次查询编码问题并取回全量相似度做商品去重。页面显示内容摘要，便于判断两次数据是否相同，不保存历史快照。Vector 耗时含增量文档编码和问题编码，Hybrid 展示复用向量后的额外开销，两栏均含各自检索阶段的开销，Vector 包括 Qdrant 调用，两栏都不含 PostgreSQL 取数和浏览器耗时。当前适合小规模实验。后续阶段见 [路线图](ROADMAP.md)。
 
-点击「耗时链路」或任一结果栏的耗时，查看本次请求各环节的耗时、占比及最慢环节。抽屉顶部可按完成时间和 Top K 回看记录。总耗时从浏览器发起请求算到响应解析完成，不含页面渲染。进程启停与数据交接、Go 其他处理和传输解析为各层总时间减去内部计时的差额，不能当作单独测得的网络延迟。分项显示时有四舍五入。
+点击「耗时链路」或任一结果栏的耗时，查看本次请求各环节的耗时、占比及最慢环节。抽屉顶部可按完成时间和 Top K 回看记录。总耗时从浏览器发起请求算到响应解析完成，不含页面渲染。展开「服务启动」可查看一次性初始化耗时与内存，启动时间不计入本次检索。旧版记录保留原计时口径。检索服务通信与处理、Go 其他处理和传输解析为各层总时间减去内部计时的差额，不能当作单独测得的网络延迟。分项显示时有四舍五入。
 
 历史按浏览器和站点地址（含端口）保留最近 20 次，记录时间、Top K、模型、快照摘要、向量数量及分段耗时，不保存问题原文和召回内容。失败时仅记录时间、Top K 和总耗时。禁用浏览器存储时只能在本页回看。
 
+本地开发测试使用 Python 3.11。已有虚拟环境时跳过第一行。
+
 ```sh
+uv venv --python 3.11 .venv
+uv pip install -r rag/requirements.txt
 .venv/bin/python -B -m unittest discover -s rag
 go test ./cmd/admin -run 'TestRAG|TestLocalOnly'
 ```

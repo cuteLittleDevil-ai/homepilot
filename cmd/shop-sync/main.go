@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -17,24 +18,24 @@ func main() {
 	flag.Parse()
 	raw, err := os.ReadFile(filepath.Join(*dir, "snapshot.json"))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		slog.Error("shop-sync failed", "error", err)
 		os.Exit(1)
 	}
 	var snap mishop.Snapshot
 	if err := json.Unmarshal(raw, &snap); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		slog.Error("shop-sync failed", "error", err)
 		os.Exit(1)
 	}
 	ctx := context.Background()
 	db, err := catalog.Open(ctx)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		slog.Error("shop-sync failed", "error", err)
 		os.Exit(1)
 	}
 	defer db.Close()
 	report, err := catalog.SyncShopPrices(ctx, db, snap.Items)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		slog.Error("shop-sync failed", "error", err)
 		os.Exit(1)
 	}
 	fmt.Printf("total=%d new_products=%d price_updated=%d unchanged=%d pending_anomaly=%d\n",

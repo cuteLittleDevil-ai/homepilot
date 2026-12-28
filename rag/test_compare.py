@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import compare
 
@@ -13,33 +13,33 @@ class CompareTest(unittest.TestCase):
         ]
         self.request = dict(query="x02", topK=2, products=self.products)
 
-    @patch("compare.cosine", return_value=([.9, .8, .7], 3))
-    def test_fusion_and_distinct_products(self, _):
-        result = compare.compare(self.request)
+    def test_fusion_and_distinct_products(self):
+        cosine = Mock(return_value=([.9, .8, .7], 3))
+        result = compare.compare(self.request, cosine)
         self.assertEqual([r["doc"]["id"] for r in result["vector"]], ["1", "2"])
         best = result["hybrid"][0]
         self.assertEqual(best["doc"]["id"], "2")
         self.assertAlmostEqual(best["rrf"], 1/61 + 1/62)
         self.assertIsNone(result["hybrid"][1]["bmRank"])
-        other = compare.compare(dict(self.request, query="双击", topK=1))
+        other = compare.compare(dict(self.request, query="双击", topK=1), cosine)
         self.assertEqual(result["snapshot"], other["snapshot"])
         self.assertEqual(len(other["hybrid"]), 1)
         self.assertEqual(other["hybrid"][0]["bmDoc"]["member"]["code"], "double-click")
 
-    @patch("compare.cosine", return_value=([.1, .1, .1], 0))
-    def test_no_keyword_hit(self, _):
-        result = compare.compare(dict(self.request, query="ZZZZ"))
+    def test_no_keyword_hit(self):
+        cosine = Mock(return_value=([.1, .1, .1], 0))
+        result = compare.compare(dict(self.request, query="ZZZZ"), cosine)
         self.assertEqual(result["vector"], result["hybrid"])
         self.assertTrue(all(r["bmRank"] is None for r in result["hybrid"]))
 
-    @patch("compare.cosine", return_value=([.9, .8, .7], 0))
     @patch("compare.perf_counter", side_effect=[1, 2, 5, 6, 8])
-    def test_timings_are_exclusive(self, clock, cosine):
-        result = compare.compare(self.request, started=0)
+    def test_timings_are_exclusive(self, clock):
+        cosine = Mock(return_value=([.9, .8, .7], 0))
+        result = compare.compare(self.request, cosine)
         stages = result["stages"]
         self.assertEqual([s["name"] for s in stages],
-                         ["imports", "documents", "rank", "bm25", "rrf"])
-        self.assertEqual([s["ms"] for s in stages], [1000, 1000, 3000, 1000, 2000])
+                         ["documents", "rank", "bm25", "rrf"])
+        self.assertEqual([s["ms"] for s in stages], [1000, 3000, 1000, 2000])
         self.assertEqual(result["vectorMs"], 3000)
         self.assertEqual(result["extraMs"], 3000)
 
@@ -51,9 +51,9 @@ class CompareTest(unittest.TestCase):
     def test_empty_and_invalid(self):
         for change in [dict(products=[]), dict(query=" "), dict(topK=0), dict(topK=11)]:
             with self.assertRaises(ValueError):
-                compare.compare(dict(self.request, **change))
+                compare.compare(dict(self.request, **change), Mock())
 
-    @patch("compare.cosine", side_effect=OSError("model unavailable"))
-    def test_no_silent_fallback(self, _):
+    def test_no_silent_fallback(self):
+        cosine = Mock(side_effect=OSError("model unavailable"))
         with self.assertRaises(OSError):
-            compare.compare(self.request)
+            compare.compare(self.request, cosine)

@@ -1,21 +1,10 @@
 """Local retrieval only. Both rankings use the same ordered evidence chunks."""
-from time import perf_counter
-
-# Include the heavyweight imports that run before the CLI reads stdin.
-SCRIPT_START = perf_counter()
-
 from collections import Counter
-from contextlib import closing
 from hashlib import sha256
 import json
 import math
 import re
-import sys
-from pathlib import Path
-
-from qdrant_client import QdrantClient
-
-import vector_index
+from time import perf_counter
 
 MODEL = "bge-small-zh-v1.5"
 # Search aliases only, never evidence of automation or pairing support.
@@ -64,35 +53,6 @@ def bm25(query, docs):
             for c, size in zip(counts, lengths)]
 
 
-def cosine(query, docs, mark):
-    import torch
-    mark("torch")
-    from transformers import AutoModel, AutoTokenizer
-
-    mark("transformers")
-    torch.set_num_threads(4)
-    path = Path(".models") / MODEL
-    revision = vector_index.fingerprint(path)
-    mark("fingerprint")
-    tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
-    mark("tokenizer")
-    model = AutoModel.from_pretrained(path, local_files_only=True, use_safetensors=True).eval()
-
-    mark("model")
-
-    @torch.inference_mode()
-    def encode(texts):
-        inputs = tokenizer(texts, padding=True, truncation=True,
-                           max_length=512, return_tensors="pt")
-        cls = model(**inputs).last_hidden_state[:, 0]
-        return torch.nn.functional.normalize(cls).tolist()
-
-    with closing(QdrantClient(url="http://127.0.0.1:6333", timeout=10, trust_env=False)) as db:
-        mark("connect")
-        return vector_index.search(db, revision, [d["text"] for d in docs],
-                                   "为这个句子生成表示以用于检索相关文章：" + query, encode, mark)
-
-
 def rank(docs, scores, positive=False):
     # Compare products, so a model with 30 declarations cannot take all top slots.
     best = {}
@@ -102,9 +62,9 @@ def rank(docs, scores, positive=False):
     return {key: (r, i) for r, (key, i) in enumerate(best.items(), 1)}
 
 
-def compare(request, started=None):
+def compare(request, cosine):
     stages = []
-    last = perf_counter() if started is None else started
+    last = perf_counter()
 
     def mark(name):
         nonlocal last
@@ -113,7 +73,6 @@ def compare(request, started=None):
         last = now
         return now
 
-    mark("imports")
     query, products, k = request["query"], request["products"], request["topK"]
     docs = list(chunks(products))
     if not docs or not query.strip() or not 1 <= k <= 10:
@@ -139,8 +98,3 @@ def compare(request, started=None):
                 vectors=len({d["text"] for d in docs}), encoded=encoded,
                 vector=rows[:k], hybrid=hybrid[:k], vectorMs=round(1000*(middle-start)),
                 extraMs=round(1000*(end-middle), 2))
-
-
-if __name__ == "__main__":
-    result = compare(json.load(sys.stdin), SCRIPT_START)
-    json.dump(result, sys.stdout, allow_nan=False)

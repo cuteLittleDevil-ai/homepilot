@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"os"
-	"os/exec"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,6 +37,62 @@ select coalesce(json_agg(json_build_object(
  from catalog.collection_items c where p.technical and c.batch_id=p.batch_id
  and c.item_kind='capability' and c.review_status='approved' and c.payload->>'kind'='DECLARES'),'[]')
 ) order by p.batch_id),'[]') from products p`
+
+const ragURL = "http://127.0.0.1:8000"
+
+var ragHTTP = &http.Client{
+	Timeout:       55 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func logRAGStartup() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ragURL+"/status", nil)
+	resp, err := ragHTTP.Do(req)
+	if err != nil {
+		slog.Warn("BGE 尚未就绪，检索暂不可用", "service", ragURL)
+		return
+	}
+	defer resp.Body.Close()
+	var status struct {
+		Model                                   string
+		BGEDeltaMB, WeightsMB, RSSMB, StartupMs float64
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&status) != nil || status.Model == "" {
+		slog.Warn("无法读取 BGE 启动信息", "status", resp.StatusCode)
+		return
+	}
+	slog.Info("BGE 模型已就绪", "model", status.Model, "load_and_warmup_rss_delta_MB", status.BGEDeltaMB,
+		"weights_MB", status.WeightsMB, "process_rss_MB", status.RSSMB, "startup_ms", status.StartupMs)
+}
+
+func searchRAG(ctx context.Context, client *http.Client, input []byte) (map[string]json.RawMessage, int) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ragURL+"/search", bytes.NewReader(input))
+	if err != nil {
+		return nil, http.StatusInternalServerError
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-HomePilot", "admin")
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+			return nil, http.StatusGatewayTimeout
+		}
+		slog.Warn("检索服务不可用", "errorType", fmt.Sprintf("%T", err))
+		return nil, http.StatusServiceUnavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, resp.StatusCode
+	}
+	var result map[string]json.RawMessage
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&result) != nil || result["stages"] == nil || result["startup"] == nil {
+		slog.Error("检索服务响应异常", "status", resp.StatusCode)
+		return nil, http.StatusBadGateway
+	}
+	return result, http.StatusOK
+}
 
 var ragSlot = make(chan struct{}, 1)
 
@@ -71,26 +131,23 @@ func (s server) compareRAG(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	cmd := exec.CommandContext(ctx, ".venv/bin/python", "-B", "rag/compare.py")
-	cmd.Env = append(os.Environ(), "HF_HUB_OFFLINE=1", "TOKENIZERS_PARALLELISM=false")
-	cmd.Stdin = bytes.NewReader(input)
-	procStart := time.Now()
-	result, err := cmd.Output()
-	procTime := time.Since(procStart)
-	if ctx.Err() != nil {
-		c.JSON(504, gin.H{"error": "本地检索超时，请缩小数据集或检查模型环境"})
+	searchStart := time.Now()
+	response, status := searchRAG(ctx, ragHTTP, input)
+	searchTime := time.Since(searchStart)
+	if status != http.StatusOK {
+		message := "检索服务不可用，请检查 Docker 中的 rag 和 qdrant 服务"
+		switch status {
+		case http.StatusTooManyRequests:
+			message = "本地模型正在检索，请稍后重试"
+		case http.StatusGatewayTimeout:
+			message = "检索超时，请稍后重试"
+		}
+		c.JSON(status, gin.H{"error": message})
 		return
 	}
-	var response map[string]json.RawMessage
-	if err != nil || json.Unmarshal(result, &response) != nil || response["stages"] == nil {
-		c.JSON(503, gin.H{"error": "本地检索失败，请检查 Python 依赖和 BGE 模型，并确认 Docker 中的 Qdrant 已启动（127.0.0.1:6333）"})
-		return
-	}
-	// Child stages are nested in the process time. Keep the residual separate:
-	// interpreter startup, stdin/stdout transfer and process teardown.
 	response["timing"], _ = json.Marshal(gin.H{
 		"sqlMs":     sqlTime.Seconds() * 1000,
-		"processMs": procTime.Seconds() * 1000,
+		"serviceMs": searchTime.Seconds() * 1000,
 		"serverMs":  time.Since(started).Seconds() * 1000,
 	})
 	c.JSON(200, response)

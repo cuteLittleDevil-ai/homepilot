@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/cuteLittleDevil-ai/homepilot/internal/miot"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -56,7 +57,7 @@ func main() {
 		return nil, errors.New("retry limit exceeded")
 	}
 	if err := c.run(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		slog.Error("collector failed", "error", err)
 		os.Exit(1)
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -29,19 +29,25 @@ func main() {
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	db, err := catalog.Open(context.Background())
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("PostgreSQL 连接失败", "errorType", fmt.Sprintf("%T", err))
+		os.Exit(1)
 	}
 	defer db.Close()
 	if _, err := os.Stat("admin/dist/index.html"); err != nil {
-		log.Fatal("build frontend: npm --prefix admin run build")
+		slog.Error("管理前端未构建，请执行 npm --prefix admin run build")
+		os.Exit(1)
 	}
 	gin.SetMode(gin.ReleaseMode)
 	sched := newScheduler(mishop.DefaultDir, db)
 	sched.start(context.Background())
 	s := server{db: db, sched: sched}
 	h := &http.Server{Addr: addr, Handler: s.routes(addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
-	log.Printf("HomePilot http://%s", addr)
-	log.Fatal(h.ListenAndServe())
+	logRAGStartup()
+	slog.Info("HomePilot", "url", "http://"+addr)
+	if err := h.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("后台服务退出", "error", err)
+		os.Exit(1)
+	}
 }
 
 func (s server) routes(addr string) http.Handler {
@@ -91,7 +97,7 @@ func fail(c *gin.Context, err error) {
 		c.JSON(404, gin.H{"error": "记录不存在"})
 		return
 	}
-	log.Printf("%s failed (%T)", c.FullPath(), err)
+	slog.Error("请求失败", "route", c.FullPath(), "errorType", fmt.Sprintf("%T", err))
 	c.JSON(500, gin.H{"error": "操作失败，请检查数据库连接和数据完整性"})
 }
 

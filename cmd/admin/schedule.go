@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -228,7 +228,7 @@ func (sc *collectorScheduler) checkDaily(now time.Time) {
 	sc.lastDailyDate = today
 	sc.mu.Unlock()
 	if _, err := sc.trigger("daily"); err != nil {
-		log.Printf("daily collect trigger skipped: %v", err)
+		slog.Warn("跳过定时采集", "error", err)
 	}
 }
 

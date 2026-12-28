@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -17,5 +20,40 @@ func TestRAGInvalidInput(t *testing.T) {
 		if w.Code != 400 {
 			t.Fatalf("expected 400, got %d", w.Code)
 		}
+	}
+}
+
+type ragTransport func(*http.Request) (*http.Response, error)
+
+func (f ragTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRAGService(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   int
+	}{
+		{"ready", 200, `{"stages":[],"startup":{"rssMB":480}}`, 200},
+		{"invalid", 200, `{}`, 502},
+		{"busy", 429, "", 429},
+		{"down", 503, "", 502},
+		{"timeout", 0, "", 504},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: ragTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() != ragURL+"/search" || r.Method != "POST" || r.Header.Get("X-HomePilot") != "admin" {
+					t.Fatal("invalid retrieval request")
+				}
+				if tc.status == 0 {
+					return nil, context.DeadlineExceeded
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			_, status := searchRAG(t.Context(), client, []byte("{}"))
+			if status != tc.want {
+				t.Fatalf("got %d, want %d", status, tc.want)
+			}
+		})
 	}
 }
