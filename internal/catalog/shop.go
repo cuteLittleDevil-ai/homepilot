@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/cuteLittleDevil-ai/homepilot/internal/mishop"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type ShopReview struct {
@@ -27,7 +26,7 @@ func (r ShopReview) validate(item mishop.Item) error {
 }
 
 // Store the reviewed values alongside the original quote, independently of MIoT.
-func AdmitShop(ctx context.Context, db *pgxpool.Pool, r ShopReview, item mishop.Item) error {
+func AdmitShop(ctx context.Context, db modelDB, r ShopReview, item mishop.Item) error {
 	if err := r.validate(item); err != nil {
 		return err
 	}
@@ -41,7 +40,9 @@ func AdmitShop(ctx context.Context, db *pgxpool.Pool, r ShopReview, item mishop.
 	tag, err := db.Exec(ctx, `insert into catalog.collection_items
  (batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,reviewed_at,review_note,content_hash)
  values($1,'product','shop_product',$2,$3,$4,'approved',now(),$5,$6)
- on conflict (batch_id,item_key) do nothing`, "mi-shop-"+strconv.FormatInt(item.GoodsID, 10), data, item.URL, item.Captured, r.Note, hash(data))
+ on conflict (batch_id,item_key) do update set payload=excluded.payload,content_hash=excluded.content_hash,review_status='approved',reviewed_at=now(),review_note=excluded.review_note
+ where collection_items.item_kind='shop_product' and collection_items.review_status='pending'
+ and collection_items.payload->'Quote'->>'sha256'=excluded.payload->'Quote'->>'sha256' `, "mi-shop-"+strconv.FormatInt(item.GoodsID, 10), data, item.URL, item.Captured, r.Note, hash(data))
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrConflict
 	}

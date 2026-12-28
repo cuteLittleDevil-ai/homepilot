@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
 	"github.com/cuteLittleDevil-ai/homepilot/internal/mishop"
@@ -53,6 +55,16 @@ func (s server) admitShop(c *gin.Context) {
 		bad(c, "请检查商城编号和采集版本")
 		return
 	}
+	var item mishop.Item
+	err := s.db.QueryRow(c.Request.Context(), `select payload->'Quote' from catalog.collection_items where item_kind='shop_product' and review_status='pending' and payload->'Quote'->>'goodsId'=$1`, strconv.FormatInt(r.GoodsID, 10)).Scan(&item)
+	if err == nil {
+		reviewResult(c, catalog.AdmitShop(c.Request.Context(), s.db, r, item), 1)
+		return
+	}
+	if err != pgx.ErrNoRows {
+		fail(c, err)
+		return
+	}
 	snapshot, err := readShop()
 	if err != nil {
 		fail(c, err)
@@ -98,7 +110,7 @@ func (s server) priceHistory(c *gin.Context) {
  select (i.payload->>'PriceFen')::bigint price_fen, null::bigint prev_fen, i.captured_at observed_at,
   i.review_status status, i.item_kind kind, i.review_note note, i.source_url url
  from catalog.collection_items i join target using(batch_id)
- where i.item_kind in ('shop_product','binding') and i.review_status='approved' and i.payload->>'PriceFen' is not null
+ where i.item_kind in ('shop_product','binding') and i.review_status in ('pending','approved') and i.payload->>'PriceFen' is not null
  union all
  select (q.payload->>'PriceFen')::bigint, (q.payload->>'PrevPriceFen')::bigint, q.captured_at,
   q.review_status, q.item_kind, q.review_note, q.source_url

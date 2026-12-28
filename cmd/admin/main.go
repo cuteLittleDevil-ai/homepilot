@@ -41,10 +41,10 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	sched := newScheduler(mishop.DefaultDir, db)
 	if snap, e := readShop(); e == nil {
-		if added, e := catalog.SyncModels(context.Background(), db, snap.Items); e != nil {
+		if report, e := catalog.SyncShopPrices(context.Background(), db, snap.Items); e != nil {
 			slog.Warn("自动关联失败", "error", e)
 		} else {
-			slog.Info("商城自动关联", "added", added)
+			slog.Info("商城同步", "new", report.NewProducts)
 		}
 	}
 	sched.start(context.Background())
@@ -91,6 +91,10 @@ func (s server) routes(addr string) http.Handler {
 	r.GET("/api/mi-shop", s.shop)
 	r.GET("/api/mi-shop/associations", s.associations)
 	r.POST("/api/mi-shop/unlink", s.unlink)
+	r.POST("/api/directory/model", s.setModel)
+	r.GET("/api/directory", s.directory)
+	r.GET("/api/directory/models", s.models)
+	r.GET("/api/directory/details/:batch", s.shopDetails)
 	r.POST("/api/mi-shop/review", s.admitShop)
 	r.POST("/api/mi-shop/sync-prices", s.syncShopPrices)
 	r.GET("/api/schedule", s.getSchedule)
@@ -139,9 +143,9 @@ func (s server) overview(c *gin.Context) {
  from catalog.collection_items d left join catalog.collection_items b
  on b.batch_id=d.batch_id and b.item_key='cn/'||d.item_key and b.item_kind='binding' and b.review_status='approved'
  where d.item_kind='device'
- union all select p.batch_id,p.review_status,p.captured_at,p.payload->'Quote'->>'category',p.payload from catalog.collection_items p where `+unlinkedShop+`
+ union all select p.batch_id,p.review_status,p.captured_at,p.payload->'Quote'->>'category',p.payload from catalog.collection_items p where p.item_kind='shop_product' and p.review_status in ('pending','approved') and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link' and l.review_status='approved')
  ), products as (
- select * from devices where binding is not null and review_status='approved'
+ select * from devices where binding is not null and review_status in ('approved','pending')
  )
  SELECT json_build_object(
  'products',(select count(*) from products),

@@ -75,7 +75,7 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
    const fields={...binding,priceFen, ...(!price&&{priceURL:undefined}), ...(!binding?.protocols?.length&&{protocolURL:undefined})}
    if(item){
     await api('mi-shop/review',{goodsId:item.goodsId,digest:item.sha256,binding:fields,note})
-    message.success('已入库，可在商品目录查看')
+    message.success('已核实发布资料')
    }else{
     await api('review',{note,shopBatch,binding:approving?fields:undefined,status,items:rows.map(({batch,key})=>({batch,key}))})
     message.success('已审核 '+rows.length+' 条商品记录')
@@ -84,11 +84,11 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
   }catch(e){message.error((e as Error).message)}finally{wait(false)}
  }
  return <>
- <Button disabled={!row&&!item} type="primary" onClick={()=>set('approved')}>{item?'审核入库':link?'关联国行商品':'审核商品'}</Button>
+ <Button disabled={!row&&!item} type="primary" onClick={()=>set('approved')}>{item?'核实发布资料':link?'关联国行商品':'审核商品'}</Button>
  {!item&&!link&&<Button disabled={!row} danger onClick={()=>set('rejected')}>拒绝</Button>}
- <Modal title={item?'商城商品审核入库':approving?'核实商品信息':'拒绝商品'} width={680} centered open={!!status} onCancel={()=>set('')} destroyOnHidden confirmLoading={busy} onOk={()=>form.submit()} okText={item?'确认入库':approving?'确认通过':'确认拒绝'} styles={{body:{maxHeight:'70vh',overflowY:'auto',paddingRight:8}}}>
+ <Modal title={item?'商城商品核实发布资料':approving?'核实商品信息':'拒绝商品'} width={680} centered open={!!status} onCancel={()=>set('')} destroyOnHidden confirmLoading={busy} onOk={()=>form.submit()} okText={item?'确认核实':approving?'确认通过':'确认拒绝'} styles={{body:{maxHeight:'70vh',overflowY:'auto',paddingRight:8}}}>
  <Form form={form} initialValues={initial} layout="vertical" className="product-review" clearOnDestroy onFinish={submit} scrollToFirstError>
- {item&&<p>{categoryName(item.category)} · 商城编号 {item.goodsId}　<a href={item.url} target="_blank" rel="noreferrer">核对商城原页 ↗</a><br/><small>入库后可直接参与目录发布，技术型号可按需后续补绑。确认后无法在界面撤销。</small></p>}
+ {item&&<p>{categoryName(item.category)} · 商城编号 {item.goodsId}　<a href={item.url} target="_blank" rel="noreferrer">核对商城原页 ↗</a><br/><small>核实后可参与正式发布。确认后无法在界面撤销。</small></p>}
  {link&&existing.error&&<p>{existing.error}</p>}
  {link&&!!existing.data?.length&&<Form.Item name="shopBatch" label="关联已入库商城商品（可选）">
  <Select allowClear showSearch={{optionFilterProp:'label'}} placeholder="搜索名称、型号或商城编号，留空新建商品" options={ranked.map(x=>({value:x.batch,label:(x.label?x.label+' · ':'')+x.binding.Name+' · '+x.goodsId+(mapping.data?.[x.batch]?.hints?.length?' · '+mapping.data[x.batch].hints?.map(h=>h.code).join(' / '):x.binding.SKU?' · '+x.binding.SKU:'')}))} onChange={selectProduct}/>

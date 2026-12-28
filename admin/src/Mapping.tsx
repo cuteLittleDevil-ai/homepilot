@@ -2,7 +2,7 @@ import {Alert,Tag} from 'antd'
 
 type Match={name:string,skus:string[],models:string[],sourceUrl:string}
 type Hint={code:string,position?:number,url?:string,matches?:Match[],similar?:boolean}
-export type Suggestion={hints?:Hint[],leads?:string[],warning?:string,shared?:boolean,conflict?:string}
+export type Suggestion={hints?:Hint[],leads?:string[],warning?:string,shared?:boolean,conflict?:string,reasons?:string[]}
 export type Suggestions=Record<string,Suggestion>
 
 export function mappingLabel(s?:Suggestion){
@@ -23,7 +23,7 @@ export function Mapping({data:s,navigate=false}:{data?:Suggestion,navigate?:bool
  const ocr=s.hints?.filter(h=>h.position)||[]
  return <div style={{marginBlock:12}}>
  <b>型号核对</b>　<Tag color={s.conflict?'red':s.warning?'orange':'blue'}>{mappingLabel(s)}</Tag>
- {(s.conflict||s.warning)&&<Alert type={s.conflict?'error':'warning'} title={s.conflict||s.warning}/>}
+ {(s.reasons?.length?s.reasons:[s.conflict||s.warning].filter(Boolean) as string[]).map((reason,i)=><Alert key={i} style={{marginTop:6}} type={s.conflict?'error':'warning'} title={reason}/>)}
  {ocr.length>0&&(s.shared||ocr.length>1)&&<p><small>详情涉及多款商品或多个型号，请核对具体款式。</small></p>}
  {s.hints?.map(h=><div key={(h.position||0)+'-'+h.code} style={{marginTop:6}}>
  {h.position?<a href={h.url} target="_blank" rel="noreferrer">原图 {h.position} ↗</a>:'已填型号'}　<code>{h.code}</code>

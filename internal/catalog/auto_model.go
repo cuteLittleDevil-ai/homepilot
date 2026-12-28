@@ -82,7 +82,7 @@ func SyncModels(ctx context.Context, db modelDB, items []mishop.Item) (int64, er
 	}
 	skus := map[int64]string{}
 	rows, err := db.Query(ctx, `select payload->'Quote',coalesce(payload->>'SKU','') from catalog.collection_items
- where item_kind='shop_product' and review_status='approved'`)
+ where item_kind='shop_product' and review_status in ('approved','pending')`)
 	if err != nil {
 		return 0, err
 	}
@@ -118,16 +118,36 @@ func SyncModels(ctx context.Context, db modelDB, items []mishop.Item) (int64, er
 	if err != nil {
 		return 0, err
 	}
-	tag, err := db.Exec(ctx, `insert into catalog.collection_items
+	var added []string
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `insert into catalog.collection_items
  (batch_id,item_key,item_kind,payload,source_url,captured_at,content_hash)
  select "Batch","Key","Kind","Payload","URL","Captured","Hash"
  from jsonb_to_recordset($1::jsonb) as r("Batch" text,"Key" text,"Kind" text,"Payload" jsonb,"URL" text,"Captured" timestamptz,"Hash" text)
  where not exists(select 1 from catalog.collection_items l where l.batch_id=r."Batch" and l.item_kind='shop_link')
- on conflict do nothing`, raw)
-	return tag.RowsAffected(), err
+ on conflict do nothing returning batch_id`, raw)
+		if err != nil {
+			return err
+		}
+		added, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		return queueModel(ctx, tx, added)
+	})
+	return int64(len(added)), err
 }
 
 func Unlink(ctx context.Context, db modelDB, goods int64, model, batch string) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if err := removeModel(ctx, tx, goods, model, batch); err != nil {
+			return err
+		}
+		return recordModel(ctx, tx, "mi-shop-"+strconv.FormatInt(goods, 10), model, "")
+	})
+}
+
+func removeModel(ctx context.Context, db modelDB, goods int64, model, batch string) error {
 	if goods <= 0 || model == "" || len(model) > 180 || len(batch) > 180 {
 		return ErrDecision
 	}

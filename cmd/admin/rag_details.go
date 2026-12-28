@@ -10,16 +10,17 @@ import (
 )
 
 type ragProduct struct {
-	ID         string            `json:"id"`
-	Name       string            `json:"name"`
-	SKU        string            `json:"sku"`
-	Model      string            `json:"model"`
-	URL        string            `json:"url"`
-	Members    json.RawMessage   `json:"members"`
-	ShopDigest string            `json:"shopDigest,omitempty"`
-	GoodsID    int64             `json:"goodsId,omitempty"`
-	Family     string            `json:"family,omitempty"`
-	Details    []mishop.PageText `json:"details,omitempty"`
+	Association json.RawMessage   `json:"association,omitempty"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	SKU         string            `json:"sku"`
+	Model       string            `json:"model"`
+	URL         string            `json:"url"`
+	Members     json.RawMessage   `json:"members"`
+	ShopDigest  string            `json:"shopDigest,omitempty"`
+	GoodsID     int64             `json:"goodsId,omitempty"`
+	Family      string            `json:"family,omitempty"`
+	Details     []mishop.PageText `json:"details,omitempty"`
 }
 
 // Full builds, outbox updates and search verification must hash the same material.

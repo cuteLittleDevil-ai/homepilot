@@ -30,6 +30,7 @@ type GraphHit = {
   edges: { capability: string; key: string; url: string; source?: { key: string; url: string } }[]
 }
 type Result = TimedResult & {
+  sources?:Record<string,{model:string,association?:{mode:string,source?:string,pending:boolean}}>
   graph: { model?: string; message?: string; version?: string; rows?: GraphHit[] }
   capabilities: string[]
   count: number; chunks: number
@@ -107,13 +108,15 @@ function Source({doc}: {doc: Evidence}) {
   </div>
 }
 
-function Ranking({rows, hybrid, time, onTime}: {rows: Hit[]; hybrid: boolean; time: string; onTime: () => void}) {
+function Ranking({rows, hybrid, time, onTime,sources}: {sources?:Result['sources'];rows: Hit[]; hybrid: boolean; time: string; onTime: () => void}) {
   return <section className="rag-panel">
     <div className="rag-heading">
       <h3>{hybrid ? 'Hybrid · 混合检索' : 'Vector · 纯向量'}</h3>
       <Button size="small" type="link" onClick={onTime}>{time} ›</Button>
     </div>
     {rows.map((hit, i) => {
+      const origin=sources?.[hit.doc.id]
+      const link=origin?.association
       const change = hit.vectorRank == null ? 0 : hit.vectorRank - i - 1
       return <article key={hit.doc.id}>
         <div className="rag-title">
@@ -127,6 +130,10 @@ function Ranking({rows, hybrid, time, onTime}: {rows: Hit[]; hybrid: boolean; ti
           <span>{hit.similarity == null ? '向量未召回' : '余弦 ' + hit.similarity.toFixed(4) + (hybrid ? ' · #' + hit.vectorRank : '')}</span>
           {hybrid && <span>BM25 {hit.bmScore == null ? '未命中' : hit.bmScore.toFixed(2) + ' · #' + hit.bmRank}</span>}
         </div>
+        {link&&<div>{link.pending&&<Tag>自动入库</Tag>}{link.mode!=='none'&&<>
+          <Tag color="gold">{link.mode==='auto'?'自动匹配 · 待核实':'手动关联 · 未核实能力'}</Tag>
+          <a href={link.source} target="_blank" rel="noreferrer">{origin?.model} ↗</a>
+        </>}</div>}
         <Source doc={hit.doc} />
         {hybrid && hit.bmDoc && <div><small>关键词另命中</small><Source doc={hit.bmDoc} /></div>}
       </article>
@@ -315,14 +322,14 @@ export function RagLab() {
     {notice && <Alert type="success" showIcon title={notice} />}
     {error && <Alert type="error" showIcon title={error} />}
     <div className="rag-meta">
-      <Tag color="cyan">已审核采集预览</Tag>
+      <Tag color="cyan">采集实验预览</Tag>
       {data && <span title={data.snapshot}>结果快照 {data.snapshot.slice(0, 10)} · {data.model}</span>}
       <small>{!index?.count && "首次使用请构建索引。"}排名不能证明兼容性或自动化支持。</small>
     </div>
     {busy && <Alert type="info" showIcon title={building ? "正在构建向量与 BM25 索引…" : "正在检索并核对证据…"} />}
     {data && <div className="rag-grid">
-      <Ranking onTime={() => timing.showLatest('vector')} rows={data.vector} hybrid={false} time={'向量检索 ' + data.vectorMs + ' ms'} />
-      <Ranking onTime={() => timing.showLatest('hybrid')} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
+      <Ranking sources={data.sources} onTime={() => timing.showLatest('vector')} rows={data.vector} hybrid={false} time={'向量检索 ' + data.vectorMs + ' ms'} />
+      <Ranking sources={data.sources} onTime={() => timing.showLatest('hybrid')} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
       <GraphRanking result={data} onTime={() => timing.showLatest('graph')} />
     </div>}
     <small>图谱支持精确型号、能力核验和关联扩展。在「原始证据」中展开能力查看各通道声明。向量与 BM25 各召回最多 50 个商品。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>

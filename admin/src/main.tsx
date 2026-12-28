@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 const GraphView = lazy(() => import('./GraphView'))
-import { MiShop, hasClue, type Snapshot } from './MiShop'
+import {Catalog} from "./Catalog"
+import { hasClue, type Snapshot } from './MiShop'
 import { SchedulePanel } from './SchedulePanel'
 import { RagLab } from './RagLab'
 import { Releases } from './Releases'
@@ -8,7 +9,7 @@ import { categoryName } from './categories'
 import { Devices } from './Devices'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect } from 'react'
-import { App, ConfigProvider, Button, Alert, Spin, Empty, Tabs, Segmented } from 'antd'
+import { App, ConfigProvider, Button, Alert, Spin, Empty, Segmented } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import {
   AppstoreOutlined,
@@ -44,7 +45,7 @@ function Dashboard({ rev }: { rev: number }) {
   const items = shop.data?.items ?? []
   const counts = new Map<string, number>()
   for (const x of items) counts.set(x.category, (counts.get(x.category) ?? 0) + 1)
-  const [distribution, setDistribution] = useState('商城候选')
+  const [distribution, setDistribution] = useState('最近采集')
   const categories = distribution === '国行商品'
     ? (d?.classes ?? []).map(({name,n}) => [name,n] as const)
     : [...counts].sort((a,b) => b[1]-a[1]).slice(0,7)
@@ -52,18 +53,18 @@ function Dashboard({ rev }: { rev: number }) {
   if (!d) return <Spin />
   const stats = [
     ['国行商品', d.products, DatabaseOutlined],
-    ['已核实参考价', d.priced, ClusterOutlined],
+    ['有参考价', d.priced, ClusterOutlined],
     ['已核实协议', d.withProtocols, ControlOutlined],
-    ['国行商品待审', d.pending, AuditOutlined],
+    ['自动入库待核实', d.pending, AuditOutlined],
   ] as const
   return (
     <>
       {shop.error ? <Alert type="error" title={shop.error} /> : !shop.data ? <Spin /> :
         <section className="panel source shop-summary">
           <ShoppingOutlined />
-          <b>商城候选 · {fmt(items.length)} 个规格</b>
+          <b>最近采集 · {fmt(items.length)} 个规格</b>
           <small>{counts.size} 个品类　{items.filter(x=>x.priceFen!=null).length} 个有报价　{items.filter(hasClue).length} 个有协议或网关线索</small>
-          <Button type="primary" href="#review">去审核中心核对</Button>
+          <Button type="primary" href="#devices">查看商品目录</Button>
         </section>}
       <div className="stats">
         {stats.map(([title, n, Icon]) => (
@@ -79,7 +80,7 @@ function Dashboard({ rev }: { rev: number }) {
           <h3>
             品类分布 <small>数量前 7</small>
           </h3>
-          <Segmented options={['商城候选', '国行商品']} value={distribution} onChange={setDistribution} />
+          <Segmented options={['最近采集', '国行商品']} value={distribution} onChange={setDistribution} />
           {categories.length ? categories.map(([name,n]) => (
             <div className="bar" key={name}>
               <span>{categoryName(name)}</span>
@@ -88,11 +89,11 @@ function Dashboard({ rev }: { rev: number }) {
               </div>
               <b>{fmt(n)}</b>
             </div>
-          )) : <Empty description={distribution === '商城候选' ? '暂无商城候选' : '暂无已核实的国行商品'} />}
+          )) : <Empty description={distribution === '最近采集' ? '暂无最近采集' : '暂无已核实的国行商品'} />}
         </section>
         <section className="panel">
-          <h3>商品审核进度</h3>
-          {!d.total ? <Empty description="商品审核入库后计入进度" /> : <>
+          <h3>发布资料核实进度</h3>
+          {!d.total ? <Empty description="商品采集入库后计入进度" /> : <>
           <div className="rate">
             {d.total ? ((1 - d.pending / d.total) * 100).toFixed(1) : 0}% <small>已处理</small>
           </div>
@@ -122,33 +123,12 @@ function Dashboard({ rev }: { rev: number }) {
     </>
   )
 }
-function ReviewCenter({rev}:{rev:number}) {
-  const [version, update] = useState(0)
-  return (
-      <Tabs items={[
-        { key: 'shop', label: '商城候选', children: <>
-          <div className="toolbar"><small>核对商品后可直接入库，技术型号可稍后关联。协议与网关线索需单独核实。</small>
-            <Button href="#technical">从技术资料关联商品</Button></div>
-          <MiShop rev={rev+version} onAdmit={()=>update(v=>v+1)} />
-        </> },
-        { key: 'products', label: '商品审核', children: <Devices key={rev+version} rev={rev+version} review /> },
-      ]} />
-    )
-}
-function ShopPage({rev}:{rev:number}){
-  const [version,update]=useState(0)
-  return <>
-    <SchedulePanel rev={rev} onDone={()=>update(v=>v+1)}/>
-    <MiShop rev={rev+version}/>
-  </>
-}
-
 const pages = [
   {
     id: 'home',
     title: '工作台',
     icon: AppstoreOutlined,
-    hint: '商城候选按规格统计，国行商品、参考价和已知协议按核实结果统计。',
+    hint: '最近采集按规格统计，国行商品、参考价和已知协议按核实结果统计。',
     view: (rev: number) => <Dashboard rev={rev} />,
   },
   {
@@ -156,28 +136,21 @@ const pages = [
     title: '商城采集',
     icon: ShoppingOutlined,
     hint: '小米商城公开报价、每日定时采集配置及新增与价格变化记录。',
-    view: (rev: number) => <ShopPage rev={rev} />,
+    view: (rev: number) => <SchedulePanel rev={rev} />,
   },
   {
     id: 'devices',
     title: '商品目录',
     icon: DatabaseOutlined,
-    hint: '自动匹配技术型号。发现错误时，在商品详情中解除关联。',
-    view: (rev: number) => <Devices rev={rev} />,
-  },
-  {
-    id: 'review',
-    title: '审核中心',
-    icon: AuditOutlined,
-    hint: '核实国行商品、参考价与通信协议。接口声明仅供参考。',
-    view: (rev: number) => <ReviewCenter rev={rev} />,
+    hint: '采集后自动入库并匹配型号，发现错误可直接更换或解除。',
+    view: (rev: number) => <Catalog rev={rev} />,
   },
   {
     id: 'technical',
     title: '技术资料',
     icon: FolderOpenOutlined,
     hint: '尚未人工确认的 MIoT 规格。自动关联不会改变审核状态。',
-    view: (rev: number) => <Devices key={rev} rev={rev} technical />,
+    view: (rev: number) => <Devices key={rev} rev={rev} />,
   },
   {
     id: 'releases',
@@ -201,7 +174,7 @@ const pages = [
     id: 'rag',
     title: 'RAG 实验室',
     icon: ExperimentOutlined,
-    hint: '用同一批已审核商品，对比纯向量、混合检索和知识图谱的召回结果',
+    hint: '用同一批实验商品，对比纯向量、混合检索和知识图谱的召回结果',
     view: (rev: number) => <RagLab key={rev} />,
   },
 ]
@@ -213,7 +186,7 @@ function Shell() {
     addEventListener('hashchange', change)
     return () => removeEventListener('hashchange', change)
   }, [])
-  const page = pages.find((p) => '#' + p.id === hash.split('?')[0]) || pages[0]
+  const page = hash === '#review' ? pages.find(p=>p.id==='devices')! : pages.find((p) => '#' + p.id === hash.split('?')[0]) || pages[0]
   return (
     <div className="layout">
       <aside>

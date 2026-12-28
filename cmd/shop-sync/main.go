@@ -43,7 +43,7 @@ func main() {
 		fmt.Printf("auto_models=%d\n", n)
 		return
 	}
-	report, err := catalog.SyncShopPrices(ctx, db, snap.Items)
+	report, err := catalog.SyncCollection(ctx, db, *dir, snap.Items)
 	if err != nil {
 		slog.Error("shop-sync failed", "error", err)
 		os.Exit(1)

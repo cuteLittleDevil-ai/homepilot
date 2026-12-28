@@ -7,7 +7,7 @@ import (
 
 func (s server) associations(c *gin.Context) {
 	s.query(c, `select coalesce(json_object_agg(batch_id,info),'{}') from (
- select a.batch_id,a.payload||jsonb_build_object('source',a.source_url,'automatic',true) info
+ select a.batch_id,a.payload||jsonb_build_object('source',a.source_url,'automatic',not coalesce((a.payload->>'manual')::boolean,false)) info
  from catalog.collection_items a where a.item_kind='auto_model' and a.review_status='pending'
  and not exists(select 1 from catalog.collection_items l where l.batch_id=a.batch_id and l.item_kind='shop_link' and l.review_status='approved')
  union all

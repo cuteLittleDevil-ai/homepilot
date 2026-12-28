@@ -21,7 +21,7 @@ help:
 	  '              OUT=目录 指定快照位置，OFFLINE=1 使用已有缓存' \
 	  'make collect-mi  采集小米商城，KEYWORDS=智能开关 或 IDS=21006，OCR=1 启用 macOS 本地识图' \
 	  'make backfill-mi  按现有商城快照补齐详情图 OCR 缓存，保留快照' \
-	  'make sync-shop   对比最新商城快照：新商品留待审核，已有商品仅记录价格变化历史' \
+	  'make sync-shop   对比最新商城快照：新商品自动入库，已有商品仅记录价格变化历史' \
 	  'make collect-community  更新 XiaomiGateway3 与中文 MIoT 型号库' \
 	  'make import   把 OUT 中的快照导入 PostgreSQL 待审核区' \
 	  'make run      构建前后端并启动管理页面，默认 PORT=8090，需先启动 PostgreSQL，有本地模型时自动启动 RAG 服务'
@@ -61,7 +61,7 @@ else ifneq ($(OCR),0)
 	$(error OCR 仅支持 0 或 1)
 endif
 	"$(BIN_DIR)/mi-shop" -out "$$SHOP_OUT" -keywords "$$KEYWORDS" -ids "$$IDS" -limit "$$LIMIT" $(if $(filter 1,$(OCR)),-ocr)
-	@if [ "$$SHOP_OUT" = ".collector/mi-shop" ] && [ -f .secrets/postgres_password ]; then "$(BIN_DIR)/shop-sync" -models-only -dir "$$SHOP_OUT"; fi
+	@if [ "$$SHOP_OUT" = ".collector/mi-shop" ] && [ -f .secrets/postgres_password ]; then "$(BIN_DIR)/shop-sync" -dir "$$SHOP_OUT"; fi
 
 backfill-mi: mi-shop
 	swiftc scripts/mi-shop-ocr.swift -o "$(BIN_DIR)/mi-shop-ocr"

@@ -23,21 +23,24 @@ import (
 // binding even when a device has no eligible capability declarations.
 const ragDataset = `with products as (
  select p.batch_id, p.payload->>'Name' as name, p.payload->>'SKU' as sku,
- p.payload->'Quote'->>'goodsId' as model, p.source_url, false as technical, p.payload->'Quote' as quote
- from catalog.collection_items p where ($1::text[] is null or p.batch_id=any($1)) and ` + unlinkedShop + ` and p.payload->>'Confirmed'='true'
+ coalesce(a.payload->>'model',p.payload->'Quote'->>'goodsId') as model, p.source_url, false as technical, p.payload->'Quote' as quote,
+ json_build_object('mode',case when a.batch_id is null then 'none' when a.payload->>'manual'='true' then 'manual' else 'auto' end,'source',a.source_url,'pending',p.review_status='pending') as association
+ from catalog.collection_items p left join catalog.collection_items a on a.batch_id=p.batch_id and a.item_kind='auto_model' and a.review_status='pending'
+ where ($1::text[] is null or p.batch_id=any($1)) and p.item_kind='shop_product' and (p.review_status='pending' or (p.review_status='approved' and p.payload->>'Confirmed'='true'))
+ and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link' and l.review_status='approved')
  union all
  select b.batch_id,b.payload->>'Name',b.payload->>'SKU',d.payload->>'model',b.source_url,true,
  (select p.payload->'Quote' from catalog.collection_items l join catalog.collection_items p using(batch_id)
   where l.item_kind='shop_link' and l.review_status='approved' and l.payload->>'Batch'=b.batch_id
   and p.item_kind='shop_product' and p.review_status='approved' and p.payload->>'Confirmed'='true'
-  and p.source_url=b.source_url)
+  and p.source_url=b.source_url),null::json
  from catalog.collection_items b join catalog.collection_items d using(batch_id)
  where ($1::text[] is null or b.batch_id=any($1)) and b.item_kind='binding' and b.review_status='approved' and b.payload->>'Confirmed'='true'
  and d.item_kind='device' and d.review_status='approved' and b.item_key='cn/'||d.item_key
 ), evidence as (
 select p.batch_id, json_build_object(
  'id',p.batch_id,'name',p.name,'sku',p.sku,'model',p.model,'url',p.source_url,
- 'shopDigest',p.quote->>'sha256','goodsId',p.quote->'goodsId',
+ 'association',p.association,'shopDigest',p.quote->>'sha256','goodsId',p.quote->'goodsId',
  'members',coalesce((select json_agg(json_build_object(
  'key',c.item_key,'code',split_part(c.payload->>'type',':',4),
  'service',split_part(c.payload->>'service',':',4),'kind',c.payload->>'memberKind',
@@ -156,7 +159,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 		}
 		sqlTime = time.Since(sqlStart)
 		if string(products) == "[]" {
-			c.JSON(422, gin.H{"error": "暂无已审核且已确认的商品，请先完成商品审核"})
+			c.JSON(422, gin.H{"error": "暂无商品，请先采集商品"})
 			return
 		}
 		input, err = json.Marshal(gin.H{"products": products, "versions": versions})
@@ -280,7 +283,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 			ids = append(ids, id)
 		}
 		var current map[string]string
-		_, rawVersions, err := readDataset(ctx, s.db, ids)
+		verified, rawVersions, err := readDataset(ctx, s.db, ids)
 		if err != nil {
 			fail(c, err)
 			return
@@ -293,6 +296,20 @@ func (s server) runRAG(c *gin.Context, path string) {
 			c.JSON(409, gin.H{"error": "命中商品的审核状态或证据已变化，请重新构建索引"})
 			return
 		}
+		var rows []struct {
+			ID          string
+			Model       string
+			Association json.RawMessage
+		}
+		if err = json.Unmarshal(verified, &rows); err != nil {
+			fail(c, err)
+			return
+		}
+		sources := map[string]any{}
+		for _, row := range rows {
+			sources[row.ID] = gin.H{"model": row.Model, "association": row.Association}
+		}
+		response["sources"], _ = json.Marshal(sources)
 		sqlTime = time.Since(sqlStart)
 	}
 	response["timing"], _ = json.Marshal(gin.H{

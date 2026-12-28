@@ -124,6 +124,7 @@ export function SchedulePanel({ rev, onDone }: { rev: number; onDone?: () => voi
   return (
     <section className="panel" style={{ marginBottom: 16 }}>
       <div className="toolbar" style={{ flexWrap: 'wrap', gap: 12 }}>
+        <a href="#devices">查看商品目录 ↗</a>
         <b>
           <ClockCircleOutlined /> 每日采集配置
         </b>
@@ -262,7 +263,7 @@ export function SchedulePanel({ rev, onDone }: { rev: number; onDone?: () => voi
             <p>
               执行于 {date(selected.startedAt)} · {selected.trigger === 'daily' ? '每日定时' : '手动更新'}
             </p>
-            <h4>新增商品（待审核区：{selected.report.newItems?.length || 0} 条）</h4>
+            <h4>新增商品（已入库 {selected.report.newItems?.length || 0} 条）</h4>
             {selected.report.newItems?.length ? (
               <Table<NewShopItem>
                 size="small"

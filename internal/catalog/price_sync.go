@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/cuteLittleDevil-ai/homepilot/internal/mishop"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"
 )
 
 type PriceQuote struct {
@@ -75,10 +75,24 @@ func sameInt64Ptr(a, b *int64) bool {
 	return a != nil && b != nil && *a == *b
 }
 
-// SyncShopPrices compares a store snapshot against already admitted shop products:
-// new goods stay in the candidate queue; existing goods only append a price_quote
-// row when their price actually changes (with anomaly guardrails).
-func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) (PriceSyncReport, error) {
+func SyncShopPrices(ctx context.Context, db modelDB, items []mishop.Item) (PriceSyncReport, error) {
+	return SyncCollection(ctx, db, mishop.DefaultDir, items)
+}
+
+func SyncCollection(ctx context.Context, db modelDB, dir string, items []mishop.Item) (PriceSyncReport, error) {
+	var result PriceSyncReport
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(72199032)"); err != nil {
+			return err
+		}
+		var err error
+		result, err = syncCollection(ctx, tx, dir, items)
+		return err
+	})
+	return result, err
+}
+
+func syncCollection(ctx context.Context, db modelDB, dir string, items []mishop.Item) (PriceSyncReport, error) {
 	var report PriceSyncReport
 	report.Total = len(items)
 	report.NewItems = []NewShopItem{}
@@ -90,29 +104,36 @@ func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) 
 	type tracked struct {
 		batch     string
 		lastPrice *int64
+		latest    *int64
+		observed  time.Time
 	}
 	existing := map[int64]tracked{}
 	rows, err := db.Query(ctx, `select p.batch_id, (p.payload->'Quote'->>'goodsId')::bigint,
  coalesce(
   (select (q.payload->>'PriceFen')::bigint from catalog.collection_items q
-   where q.batch_id=p.batch_id and q.item_kind='price_quote' and q.review_status in ('approved','pending')
+   where q.batch_id=p.batch_id and q.item_kind='price_quote' and q.review_status='approved'
    order by q.captured_at desc, q.item_key desc limit 1),
   (p.payload->>'PriceFen')::bigint
  )
- from catalog.collection_items p
- where p.item_kind='shop_product' and p.review_status='approved'`)
+,case when lastq.captured_at is null then (p.payload->>'PriceFen')::bigint else (lastq.payload->>'PriceFen')::bigint end,
+ coalesce(lastq.captured_at,p.captured_at)
+ from catalog.collection_items p left join lateral (
+ select captured_at,payload from catalog.collection_items q where q.batch_id=p.batch_id and q.item_kind='price_quote' and q.review_status in ('pending','approved')
+ order by captured_at desc,item_key desc limit 1) lastq on true
+ where p.item_kind='shop_product' and p.review_status in ('approved','pending')`)
 	if err != nil {
 		return report, err
 	}
 	for rows.Next() {
 		var batch string
 		var goodsID int64
-		var lastPrice *int64
-		if err := rows.Scan(&batch, &goodsID, &lastPrice); err != nil {
+		var lastPrice, latest *int64
+		var observed time.Time
+		if err := rows.Scan(&batch, &goodsID, &lastPrice, &latest, &observed); err != nil {
 			rows.Close()
 			return report, err
 		}
-		existing[goodsID] = tracked{batch: batch, lastPrice: lastPrice}
+		existing[goodsID] = tracked{batch: batch, lastPrice: lastPrice, latest: latest, observed: observed}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -126,6 +147,14 @@ func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) 
 		}
 		cur, ok := existing[item.GoodsID]
 		if !ok {
+			added, e := collectProduct(ctx, db, dir, item)
+			if e != nil {
+				return report, e
+			}
+			if !added {
+				report.Unchanged++
+				continue
+			}
 			report.NewProducts++
 			report.NewItems = append(report.NewItems, NewShopItem{
 				GoodsID:  item.GoodsID,
@@ -136,7 +165,7 @@ func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) 
 			})
 			continue
 		}
-		if sameInt64Ptr(cur.lastPrice, item.Price) {
+		if !item.Captured.After(cur.observed) || sameInt64Ptr(cur.latest, item.Price) {
 			report.Unchanged++
 			continue
 		}
@@ -179,7 +208,12 @@ func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) 
 			continue
 		}
 		// Update in-memory lastPrice so duplicate items in one snapshot don't double-insert.
-		existing[item.GoodsID] = tracked{batch: cur.batch, lastPrice: item.Price}
+		cur.latest = item.Price
+		cur.observed = item.Captured
+		if !anomaly {
+			cur.lastPrice = item.Price
+		}
+		existing[item.GoodsID] = cur
 		report.ChangedItems = append(report.ChangedItems, ChangedPriceItem{
 			GoodsID:      item.GoodsID,
 			Name:         item.Name,
