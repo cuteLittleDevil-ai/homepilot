@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>HomePilot 数据库设计图 -- PostgreSQL &amp; Neo4j</title>
+  <title>HomePilot 三库数据架构与 Schema 设计 -- PostgreSQL · Neo4j · Qdrant</title>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     * {
@@ -22,7 +22,7 @@
     }
 
     .container {
-      max-width: 1360px;
+      max-width: 1380px;
       margin: 0 auto;
     }
 
@@ -65,7 +65,7 @@
 
     .subtitle {
       color: #94a3b8;
-      font-size: 0.85rem;
+      font-size: 0.82rem;
       margin-left: 1.65rem;
     }
 
@@ -76,22 +76,25 @@
     }
 
     .badge {
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       padding: 0.25rem 0.65rem;
       border-radius: 9999px;
       border: 1px solid #1e293b;
-      background: rgba(15, 23, 42, 0.8);
+      background: rgba(15, 23, 42, 0.85);
       color: #cbd5e1;
     }
 
     .badge.cyan { border-color: rgba(34, 211, 238, 0.45); color: #67e8f9; }
     .badge.violet { border-color: rgba(167, 139, 250, 0.45); color: #c4b5fd; }
+    .badge.orange { border-color: rgba(251, 146, 60, 0.45); color: #fdba74; }
     .badge.emerald { border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7; }
 
     .section-title {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
       margin: 2rem 0 0.85rem;
       padding-bottom: 0.5rem;
       border-bottom: 1px solid #1e293b;
@@ -121,7 +124,7 @@
 
     svg {
       width: 100%;
-      min-width: 1060px;
+      min-width: 1080px;
       display: block;
     }
 
@@ -156,7 +159,7 @@
     .card-dot.cyan { background: #22d3ee; }
     .card-dot.emerald { background: #34d399; }
     .card-dot.violet { background: #a78bfa; }
-    .card-dot.amber { background: #fbbf24; }
+    .card-dot.orange { background: #fb923c; }
     .card-dot.rose { background: #fb7185; }
 
     .card h3 {
@@ -175,6 +178,8 @@
       margin-bottom: 0.45rem;
       padding-left: 0.85rem;
       position: relative;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
 
     .card li::before {
@@ -236,6 +241,7 @@
     .dict-tag.cyan { background: rgba(8, 51, 68, 0.7); color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.35); }
     .dict-tag.violet { background: rgba(76, 29, 149, 0.55); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.35); }
     .dict-tag.emerald { background: rgba(6, 78, 59, 0.6); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.35); }
+    .dict-tag.orange { background: rgba(124, 45, 18, 0.65); color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.4); }
 
     .dict-body {
       margin-top: 0.75rem;
@@ -247,10 +253,6 @@
 
     .dict-body p {
       margin-bottom: 0.45rem;
-    }
-
-    .dict-body strong {
-      color: #cbd5e1;
     }
 
     .dict-cols {
@@ -293,25 +295,25 @@
       <div>
         <div class="header-row">
           <div class="pulse-dot"></div>
-          <h1>HomePilot 公共设备目录数据库设计</h1>
+          <h1>HomePilot 三库数据架构与 Schema 设计</h1>
         </div>
-        <p class="subtitle">基于 db/migrations/001_catalog.sql 与 docs/architecture/catalog-data-model.md (v0.2)</p>
+        <p class="subtitle">严格对照 db/migrations/001_catalog.sql · 002_rag_outbox.sql · db/neo4j/001_graph_type.cypher · rag/vector_index.py</p>
       </div>
       <div class="meta-badges">
-        <span class="badge cyan">PostgreSQL 17 · 12 Tables</span>
-        <span class="badge violet">Neo4j 5.26 · 6 Labels / 12 Rels</span>
-        <span class="badge emerald">全版本快照隔离 (release_id)</span>
+        <span class="badge cyan">PostgreSQL 17 · 13 Tables + Trigger</span>
+        <span class="badge violet">Neo4j 2026.11.0 · Cypher 25 (6 Labels / 6 Rels)</span>
+        <span class="badge orange">Qdrant v1.21.0 · Hybrid (Dense + BM25)</span>
       </div>
     </div>
 
     <!-- Section 1: PostgreSQL ER Diagram -->
     <div class="section-title">
-      <h2>1. PostgreSQL 实体关系图 (catalog Schema)</h2>
-      <span>实线箭头表示外键引用 FK → PK · 10 张快照表均以 release_id 开头</span>
+      <h2>1. PostgreSQL 实体关系图 (catalog Schema · 13 表)</h2>
+      <span>实线表示外键 FK → PK · 橙色表示事务内触发器与异步同步队列 · 10 张快照表均以 release_id 开头</span>
     </div>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 956" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 1320 1106" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
             <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
@@ -331,279 +333,314 @@
           <marker id="arrow-amber" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
             <polygon points="0 0, 9 3.5, 0 7" fill="#fbbf24"/>
           </marker>
+          <marker id="arrow-orange" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+            <polygon points="0 0, 9 3.5, 0 7" fill="#fb923c"/>
+          </marker>
         </defs>
 
         <!-- Background Grid -->
-        <rect width="1280" height="956" fill="url(#grid)"/>
+        <rect width="1320" height="1106" fill="url(#grid)"/>
 
         <!-- ================= ZONE BOUNDARIES ================= -->
-        <!-- Zone 1: Ingestion & Versioning -->
-        <rect x="24" y="20" width="1232" height="205" rx="12" fill="rgba(8, 51, 68, 0.14)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="8,4"/>
-        <text x="40" y="40" fill="#22d3ee" font-size="11" font-weight="600">ZONE 1 · 采集、审核与版本发布层 (Ingestion, Review &amp; Versioning)</text>
+        <!-- Zone 1: Ingestion, Versioning & RAG Outbox -->
+        <rect x="24" y="20" width="1272" height="338" rx="12" fill="rgba(8, 51, 68, 0.14)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="40" y="40" fill="#22d3ee" font-size="11" font-weight="600">ZONE 1 · 采集审核、版本发布与 RAG 事务同步队列层 (001_catalog.sql + 002_rag_outbox.sql)</text>
 
         <!-- Zone 2: Catalog Core -->
-        <rect x="24" y="255" width="1232" height="355" rx="12" fill="rgba(76, 29, 149, 0.12)" stroke="#a78bfa" stroke-width="1" stroke-dasharray="8,4"/>
-        <text x="40" y="275" fill="#a78bfa" font-size="11" font-weight="600">ZONE 2 · 商品规格、跨系统标识、协议、能力与平台层 (Catalog Core · 快照内隔离)</text>
+        <rect x="24" y="388" width="1272" height="358" rx="12" fill="rgba(76, 29, 149, 0.12)" stroke="#a78bfa" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="40" y="408" fill="#a78bfa" font-size="11" font-weight="600">ZONE 2 · 商品规格、跨系统标识、协议、能力与平台层 (Catalog Core · 快照内隔离)</text>
 
         <!-- Zone 3: Assertions & Pricing -->
-        <rect x="24" y="645" width="1232" height="215" rx="12" fill="rgba(6, 78, 59, 0.14)" stroke="#34d399" stroke-width="1" stroke-dasharray="8,4"/>
-        <text x="40" y="665" fill="#34d399" font-size="11" font-weight="600">ZONE 3 · 判定事实、证据桥接与公共价格层 (Assertions &amp; Pricing)</text>
+        <rect x="24" y="776" width="1272" height="220" rx="12" fill="rgba(6, 78, 59, 0.14)" stroke="#34d399" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="40" y="796" fill="#34d399" font-size="11" font-weight="600">ZONE 3 · 判定事实、证据桥接与公共价格层 (Assertions &amp; Pricing)</text>
 
         <!-- ================= ARROWS (DRAWN BEFORE BOXES) ================= -->
         <!-- evidence -> collection_items -->
-        <line x1="470" y1="130" x2="392" y2="130" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#arrow-cyan)"/>
-        <rect x="398" y="114" width="64" height="14" rx="3" fill="#020617"/>
-        <text x="430" y="124" fill="#67e8f9" font-size="8" text-anchor="middle">batch+item</text>
+        <line x1="480" y1="126" x2="402" y2="126" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#arrow-cyan)"/>
+        <rect x="408" y="110" width="66" height="14" rx="3" fill="#020617"/>
+        <text x="441" y="120" fill="#67e8f9" font-size="8" text-anchor="middle">batch+item</text>
 
         <!-- evidence -> catalog_versions -->
-        <line x1="810" y1="130" x2="888" y2="130" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#arrow-cyan)"/>
-        <rect x="820" y="114" width="58" height="14" rx="3" fill="#020617"/>
-        <text x="849" y="124" fill="#67e8f9" font-size="8" text-anchor="middle">release_id</text>
+        <line x1="840" y1="126" x2="918" y2="126" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#arrow-cyan)"/>
+        <rect x="850" y="110" width="58" height="14" rx="3" fill="#020617"/>
+        <text x="879" y="120" fill="#67e8f9" font-size="8" text-anchor="middle">release_id</text>
 
         <!-- catalog_versions self-ref (parent_id) -->
-        <path d="M 1190 54 L 1190 36 L 1244 36 L 1244 92 L 1232 92" fill="none" stroke="#22d3ee" stroke-width="1.4" marker-end="url(#arrow-cyan)"/>
-        <text x="1217" y="31" fill="#67e8f9" font-size="8" text-anchor="middle">parent_id</text>
+        <path d="M 1220 54 L 1220 34 L 1280 34 L 1280 92 L 1272 92" fill="none" stroke="#22d3ee" stroke-width="1.4" marker-end="url(#arrow-cyan)"/>
+        <text x="1250" y="30" fill="#67e8f9" font-size="8" text-anchor="middle">parent_id</text>
 
-        <!-- devices -> catalog_versions -->
-        <path d="M 755 290 L 755 240 L 1060 240 L 1060 208" fill="none" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
-        <rect x="868" y="232" width="64" height="14" rx="3" fill="#020617"/>
-        <text x="900" y="242" fill="#67e8f9" font-size="8" text-anchor="middle">release_id</text>
+        <!-- collection_items -> rag_outbox (trigger rag_changed) -->
+        <line x1="225" y1="202" x2="225" y2="244" stroke="#fb923c" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+        <rect x="108" y="213" width="234" height="18" rx="4" fill="rgba(124, 45, 18, 0.85)" stroke="#fb923c" stroke-width="0.9"/>
+        <text x="225" y="225" fill="#fdba74" font-size="8" font-weight="600" text-anchor="middle">TRIGGER rag_changed (事务内合并入队)</text>
+
+        <!-- rag_outbox -> watchRAG worker -->
+        <line x1="650" y1="294" x2="728" y2="294" stroke="#fb923c" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#arrow-orange)"/>
+        <rect x="656" y="276" width="66" height="14" rx="3" fill="#020617"/>
+        <text x="689" y="286" fill="#fdba74" font-size="7.8" text-anchor="middle">每 3s 拉取</text>
+
+        <!-- devices -> catalog_versions (routed around right edge of Zone 1) -->
+        <path d="M 760 422 L 760 370 L 1282 370 L 1282 142 L 1272 142" fill="none" stroke="#22d3ee" stroke-width="1.4" marker-end="url(#arrow-cyan)"/>
+        <rect x="960" y="362" width="136" height="15" rx="3" fill="#020617"/>
+        <text x="1028" y="372" fill="#67e8f9" font-size="8" text-anchor="middle">release_id → catalog_versions</text>
 
         <!-- device_identifiers -> devices -->
-        <line x1="390" y1="364" x2="468" y2="364" stroke="#a78bfa" stroke-width="1.6" marker-end="url(#arrow-violet)"/>
-        <rect x="398" y="348" width="62" height="14" rx="3" fill="#020617"/>
-        <text x="429" y="358" fill="#c4b5fd" font-size="8" text-anchor="middle">variant_id</text>
+        <line x1="400" y1="496" x2="478" y2="496" stroke="#a78bfa" stroke-width="1.6" marker-end="url(#arrow-violet)"/>
+        <rect x="408" y="480" width="62" height="14" rx="3" fill="#020617"/>
+        <text x="439" y="490" fill="#c4b5fd" font-size="8" text-anchor="middle">variant_id</text>
 
         <!-- device_capabilities -> device_identifiers (logical spec_urn) -->
-        <line x1="220" y1="476" x2="220" y2="440" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow-amber)"/>
-        <rect x="166" y="451" width="108" height="14" rx="3" fill="#020617"/>
-        <text x="220" y="461" fill="#fbbf24" font-size="8" text-anchor="middle">spec_urn (同版关联)</text>
+        <line x1="225" y1="608" x2="225" y2="572" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow-amber)"/>
+        <rect x="170" y="583" width="110" height="14" rx="3" fill="#020617"/>
+        <text x="225" y="593" fill="#fbbf24" font-size="8" text-anchor="middle">spec_urn (同版关联)</text>
 
         <!-- device_protocols -> protocols -->
-        <line x1="1060" y1="476" x2="1060" y2="440" stroke="#a78bfa" stroke-width="1.6" marker-end="url(#arrow-violet)"/>
-        <rect x="1024" y="451" width="72" height="14" rx="3" fill="#020617"/>
-        <text x="1060" y="461" fill="#c4b5fd" font-size="8" text-anchor="middle">protocol_id</text>
+        <line x1="1095" y1="608" x2="1095" y2="572" stroke="#a78bfa" stroke-width="1.6" marker-end="url(#arrow-violet)"/>
+        <rect x="1059" y="583" width="72" height="14" rx="3" fill="#020617"/>
+        <text x="1095" y="593" fill="#c4b5fd" font-size="8" text-anchor="middle">protocol_id</text>
 
-        <!-- device_protocols -> devices (lane x=835) -->
-        <path d="M 890 520 L 835 520 L 835 375 L 812 375" fill="none" stroke="#a78bfa" stroke-width="1.6" marker-end="url(#arrow-violet)"/>
-        <rect x="812" y="451" width="56" height="14" rx="3" fill="#020617"/>
-        <text x="840" y="461" fill="#c4b5fd" font-size="8" text-anchor="middle">variant_id</text>
+        <!-- device_protocols -> devices (lane x=862) -->
+        <path d="M 920 652 L 862 652 L 862 508 L 842 508" fill="none" stroke="#a78bfa" stroke-width="1.6" marker-end="url(#arrow-violet)"/>
+        <rect x="836" y="583" width="56" height="14" rx="3" fill="#020617"/>
+        <text x="864" y="593" fill="#c4b5fd" font-size="8" text-anchor="middle">variant_id</text>
 
-        <!-- device_prices -> devices (lane x=412) -->
-        <path d="M 390 735 L 412 735 L 412 456 L 520 456 L 520 440" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald)"/>
-        <rect x="382" y="618" width="58" height="14" rx="3" fill="#020617"/>
-        <text x="411" y="628" fill="#6ee7b7" font-size="8" text-anchor="middle">variant_id</text>
+        <!-- device_prices -> devices (lane x=420) -->
+        <path d="M 400 868 L 420 868 L 420 588 L 530 588 L 530 572" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald)"/>
+        <rect x="390" y="751" width="58" height="14" rx="3" fill="#020617"/>
+        <text x="419" y="761" fill="#6ee7b7" font-size="8" text-anchor="middle">variant_id</text>
 
-        <!-- device_relations -> devices (3x FK: subject/object/via_gateway, lane x=446) -->
-        <path d="M 446 680 L 446 410 L 468 410" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrow-emerald)"/>
-        <rect x="452" y="618" width="140" height="14" rx="3" fill="#020617"/>
-        <text x="522" y="628" fill="#6ee7b7" font-size="7.8" text-anchor="middle">subject / object / gateway (3x)</text>
+        <!-- device_relations -> devices (3x FK: subject/object/via_gateway, lane x=456) -->
+        <path d="M 456 812 L 456 542 L 478 542" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrow-emerald)"/>
+        <rect x="462" y="751" width="144" height="14" rx="3" fill="#020617"/>
+        <text x="534" y="761" fill="#6ee7b7" font-size="7.8" text-anchor="middle">subject / object / gateway (3x)</text>
 
         <!-- device_relations -> platforms -->
-        <line x1="640" y1="680" x2="640" y2="596" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald)"/>
-        <rect x="606" y="618" width="68" height="14" rx="3" fill="#020617"/>
-        <text x="640" y="628" fill="#6ee7b7" font-size="8" text-anchor="middle">platform_id</text>
+        <line x1="660" y1="812" x2="660" y2="728" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald)"/>
+        <rect x="626" y="751" width="68" height="14" rx="3" fill="#020617"/>
+        <text x="660" y="761" fill="#6ee7b7" font-size="8" text-anchor="middle">platform_id</text>
 
-        <!-- device_relations -> protocols (lane x=865) -->
-        <path d="M 855 680 L 855 628 L 865 628 L 865 375 L 888 375" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald)"/>
-        <rect x="836" y="618" width="64" height="14" rx="3" fill="#020617"/>
-        <text x="868" y="628" fill="#6ee7b7" font-size="8" text-anchor="middle">protocol_id</text>
+        <!-- device_relations -> protocols (lane x=894) -->
+        <path d="M 880 812 L 880 760 L 894 760 L 894 508 L 918 508" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald)"/>
+        <rect x="862" y="751" width="64" height="14" rx="3" fill="#020617"/>
+        <text x="894" y="761" fill="#6ee7b7" font-size="8" text-anchor="middle">protocol_id</text>
 
         <!-- relation_evidence -> device_relations -->
-        <line x1="910" y1="760" x2="872" y2="760" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald)"/>
-        <rect x="872" y="741" width="38" height="14" rx="3" fill="#020617"/>
-        <text x="891" y="751" fill="#6ee7b7" font-size="8" text-anchor="middle">fact_id</text>
+        <line x1="940" y1="892" x2="902" y2="892" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrow-emerald)"/>
+        <rect x="902" y="873" width="38" height="14" rx="3" fill="#020617"/>
+        <text x="921" y="883" fill="#6ee7b7" font-size="8" text-anchor="middle">fact_id</text>
 
         <!-- ================= TABLE BOXES ================= -->
 
         <!-- 1. collection_items -->
-        <rect x="50" y="54" width="340" height="152" rx="8" fill="#0f172a"/>
-        <rect x="50" y="54" width="340" height="152" rx="8" fill="rgba(8, 51, 68, 0.35)" stroke="#22d3ee" stroke-width="1.5"/>
-        <rect x="50" y="54" width="340" height="28" rx="8" fill="rgba(8, 51, 68, 0.7)"/>
+        <rect x="50" y="54" width="350" height="148" rx="8" fill="#0f172a"/>
+        <rect x="50" y="54" width="350" height="148" rx="8" fill="rgba(8, 51, 68, 0.35)" stroke="#22d3ee" stroke-width="1.5"/>
+        <rect x="50" y="54" width="350" height="28" rx="8" fill="rgba(8, 51, 68, 0.72)"/>
         <text x="64" y="72" fill="#f8fafc" font-size="11.5" font-weight="700">collection_items</text>
-        <text x="376" y="72" fill="#67e8f9" font-size="9" text-anchor="end">原始采集待审核区</text>
-        <text x="64" y="100" fill="#fbbf24" font-size="9" font-weight="600">PK  (batch_id, item_key)</text>
-        <text x="64" y="118" fill="#cbd5e1" font-size="9">item_kind · payload (jsonb) · content_hash</text>
-        <text x="64" y="136" fill="#94a3b8" font-size="9">source_url · captured_at · reviewed_at · review_note</text>
-        <text x="64" y="156" fill="#22d3ee" font-size="8.5">CHK review_status ∈ {pending, approved, rejected, revoked}</text>
-        <text x="64" y="176" fill="#64748b" font-size="8.5">按条审核 · 原始内容只追加不覆盖 · 跨版本共享源</text>
+        <text x="386" y="72" fill="#67e8f9" font-size="9" text-anchor="end">原始采集与审核区</text>
+        <text x="64" y="99" fill="#fbbf24" font-size="9" font-weight="600">PK  (batch_id, item_key)</text>
+        <text x="64" y="117" fill="#cbd5e1" font-size="9">item_kind · payload (jsonb) · content_hash</text>
+        <text x="64" y="135" fill="#94a3b8" font-size="9">source_url · captured_at · reviewed_at · review_note</text>
+        <text x="64" y="154" fill="#22d3ee" font-size="8.5">CHK review_status ∈ {pending, approved, rejected, revoked}</text>
+        <text x="64" y="174" fill="#fdba74" font-size="8.3">监听 kind: binding / device / capability / shop_product / shop_link</text>
+        <text x="64" y="191" fill="#64748b" font-size="8">按条审核 · 原始内容只追加不覆盖 · 触发 rag_outbox 入队</text>
 
         <!-- 2. evidence -->
-        <rect x="470" y="54" width="340" height="152" rx="8" fill="#0f172a"/>
-        <rect x="470" y="54" width="340" height="152" rx="8" fill="rgba(8, 51, 68, 0.35)" stroke="#22d3ee" stroke-width="1.5"/>
-        <rect x="470" y="54" width="340" height="28" rx="8" fill="rgba(8, 51, 68, 0.7)"/>
-        <text x="484" y="72" fill="#f8fafc" font-size="11.5" font-weight="700">evidence</text>
-        <text x="796" y="72" fill="#67e8f9" font-size="9" text-anchor="end">可追溯依据 (被全库引用)</text>
-        <text x="484" y="100" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, evidence_id)</text>
-        <text x="484" y="118" fill="#38bdf8" font-size="9">FK  release_id → catalog_versions</text>
-        <text x="484" y="135" fill="#38bdf8" font-size="9">FK  (batch_id, item_key) → collection_items</text>
-        <text x="484" y="154" fill="#cbd5e1" font-size="9">source_kind · url · locator · captured_at</text>
-        <text x="484" y="172" fill="#94a3b8" font-size="9">usage_scope · excerpt · scope_note</text>
+        <rect x="480" y="54" width="360" height="148" rx="8" fill="#0f172a"/>
+        <rect x="480" y="54" width="360" height="148" rx="8" fill="rgba(8, 51, 68, 0.35)" stroke="#22d3ee" stroke-width="1.5"/>
+        <rect x="480" y="54" width="360" height="28" rx="8" fill="rgba(8, 51, 68, 0.72)"/>
+        <text x="494" y="72" fill="#f8fafc" font-size="11.5" font-weight="700">evidence</text>
+        <text x="826" y="72" fill="#67e8f9" font-size="9" text-anchor="end">可追溯依据 (被快照全表引用)</text>
+        <text x="494" y="99" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, evidence_id)</text>
+        <text x="494" y="117" fill="#38bdf8" font-size="9">FK  release_id → catalog_versions</text>
+        <text x="494" y="135" fill="#38bdf8" font-size="9">FK  (batch_id, item_key) → collection_items</text>
+        <text x="494" y="155" fill="#cbd5e1" font-size="9">source_kind · url · locator · captured_at</text>
+        <text x="494" y="173" fill="#94a3b8" font-size="9">usage_scope · excerpt · scope_note</text>
 
         <!-- 3. catalog_versions -->
-        <rect x="890" y="54" width="340" height="152" rx="8" fill="#0f172a"/>
-        <rect x="890" y="54" width="340" height="152" rx="8" fill="rgba(8, 51, 68, 0.35)" stroke="#22d3ee" stroke-width="1.5"/>
-        <rect x="890" y="54" width="340" height="28" rx="8" fill="rgba(8, 51, 68, 0.7)"/>
-        <text x="904" y="72" fill="#f8fafc" font-size="11.5" font-weight="700">catalog_versions</text>
-        <text x="1216" y="72" fill="#67e8f9" font-size="9" text-anchor="end">发布快照版本控制</text>
-        <text x="904" y="100" fill="#fbbf24" font-size="9" font-weight="600">PK  release_id (bigint IDENTITY)</text>
-        <text x="904" y="118" fill="#38bdf8" font-size="9">FK  parent_id → catalog_versions(release_id)</text>
-        <text x="904" y="136" fill="#cbd5e1" font-size="9">published_at · is_current · note</text>
-        <text x="904" y="156" fill="#22d3ee" font-size="8.5">CHK graph_status ∈ {pending, ready, failed}</text>
-        <text x="904" y="176" fill="#fb7185" font-size="8.5">UQ  (is_current) WHERE is_current  [至多 1 版生效]</text>
+        <rect x="920" y="54" width="350" height="148" rx="8" fill="#0f172a"/>
+        <rect x="920" y="54" width="350" height="148" rx="8" fill="rgba(8, 51, 68, 0.35)" stroke="#22d3ee" stroke-width="1.5"/>
+        <rect x="920" y="54" width="350" height="28" rx="8" fill="rgba(8, 51, 68, 0.72)"/>
+        <text x="934" y="72" fill="#f8fafc" font-size="11.5" font-weight="700">catalog_versions</text>
+        <text x="1256" y="72" fill="#67e8f9" font-size="9" text-anchor="end">发布快照版本控制</text>
+        <text x="934" y="99" fill="#fbbf24" font-size="9" font-weight="600">PK  release_id (bigint IDENTITY)</text>
+        <text x="934" y="117" fill="#38bdf8" font-size="9">FK  parent_id → catalog_versions(release_id)</text>
+        <text x="934" y="135" fill="#cbd5e1" font-size="9">published_at · is_current · note</text>
+        <text x="934" y="155" fill="#22d3ee" font-size="8.5">CHK graph_status ∈ {pending, ready, failed}</text>
+        <text x="934" y="175" fill="#fb7185" font-size="8.5">UQ  (is_current) WHERE is_current  [至多 1 版生效]</text>
+
+        <!-- 13. rag_outbox (NEW in 002_rag_outbox.sql) -->
+        <rect x="50" y="246" width="600" height="96" rx="8" fill="#0f172a"/>
+        <rect x="50" y="246" width="600" height="96" rx="8" fill="rgba(124, 45, 18, 0.36)" stroke="#fb923c" stroke-width="1.6"/>
+        <rect x="50" y="246" width="600" height="25" rx="8" fill="rgba(154, 52, 18, 0.72)"/>
+        <text x="64" y="263" fill="#ffffff" font-size="11" font-weight="700">rag_outbox  ★ NEW (002_rag_outbox.sql)</text>
+        <text x="636" y="263" fill="#fdba74" font-size="8.5" text-anchor="end">事务型检索同步队列</text>
+        <text x="64" y="287" fill="#fbbf24" font-size="9" font-weight="600">PK  batch_id (text)  ·  同批次冲突时 revision++ 并重置 processed_at=NULL</text>
+        <text x="64" y="305" fill="#cbd5e1" font-size="8.8">revision (bigint) · queued_at · processed_at · attempts · retry_at · last_status · duration_ms</text>
+        <text x="64" y="324" fill="#fdba74" font-size="8.3">IDX rag_pending (retry_at, queued_at) WHERE processed_at IS NULL · 失败 3–300s 指数退避</text>
+
+        <!-- Go watchRAG Consumer Box -->
+        <rect x="730" y="246" width="540" height="96" rx="8" fill="#0f172a"/>
+        <rect x="730" y="246" width="540" height="96" rx="8" fill="rgba(251, 146, 60, 0.14)" stroke="#fb923c" stroke-width="1.2" stroke-dasharray="5,3"/>
+        <text x="746" y="268" fill="#fdba74" font-size="10.5" font-weight="700">Go 后台 Worker (watchRAG) · 与 Qdrant 混合索引协同</text>
+        <text x="746" y="288" fill="#cbd5e1" font-size="8.6">1. 持 PG 咨询锁 pg_try_advisory_xact_lock(72199031)，防与手动构建并发发布</text>
+        <text x="746" y="306" fill="#cbd5e1" font-size="8.6">2. 每 3 秒取 ≤100 个到期批次，只查该批次最新证据并调 FastAPI POST /sync</text>
+        <text x="746" y="324" fill="#94a3b8" font-size="8.4">3. 按 (batch_id, revision) 精确确认，旧任务绝不覆盖新版本；撤审/删除按缺席移除</text>
 
         <!-- 4. device_identifiers -->
-        <rect x="50" y="290" width="340" height="148" rx="8" fill="#0f172a"/>
-        <rect x="50" y="290" width="340" height="148" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
-        <rect x="50" y="290" width="340" height="28" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
-        <text x="64" y="308" fill="#f8fafc" font-size="11.5" font-weight="700">device_identifiers</text>
-        <rect x="348" y="297" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
-        <text x="364" y="307" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
-        <text x="64" y="335" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, binding_id)</text>
-        <text x="64" y="352" fill="#38bdf8" font-size="9">FK  (release_id, variant_id) → devices</text>
-        <text x="64" y="370" fill="#cbd5e1" font-size="9">namespace · raw_value · normalized_value · spec_urn</text>
-        <text x="64" y="390" fill="#a78bfa" font-size="8.5">CHK namespace &lt;&gt; 'miot' OR spec_urn IS NOT NULL</text>
-        <text x="64" y="408" fill="#64748b" font-size="8.5">IDX (release_id, namespace, normalized_value)</text>
-        <text x="64" y="424" fill="#64748b" font-size="8">MIoT / Zigbee / BLE PID 跨系统标识绑定</text>
+        <rect x="50" y="422" width="350" height="148" rx="8" fill="#0f172a"/>
+        <rect x="50" y="422" width="350" height="148" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
+        <rect x="50" y="422" width="350" height="28" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
+        <text x="64" y="440" fill="#f8fafc" font-size="11.5" font-weight="700">device_identifiers</text>
+        <rect x="358" y="429" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
+        <text x="374" y="439" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
+        <text x="64" y="467" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, binding_id)</text>
+        <text x="64" y="484" fill="#38bdf8" font-size="9">FK  (release_id, variant_id) → devices</text>
+        <text x="64" y="502" fill="#cbd5e1" font-size="9">namespace · raw_value · normalized_value · spec_urn</text>
+        <text x="64" y="522" fill="#a78bfa" font-size="8.5">CHK namespace &lt;&gt; 'miot' OR spec_urn IS NOT NULL</text>
+        <text x="64" y="540" fill="#64748b" font-size="8.5">IDX (release_id, namespace, normalized_value)</text>
+        <text x="64" y="556" fill="#64748b" font-size="8">MIoT / Zigbee / BLE PID 跨系统标识绑定</text>
 
         <!-- 5. devices (Center Hub) -->
-        <rect x="470" y="290" width="340" height="148" rx="8" fill="#0f172a"/>
-        <rect x="470" y="290" width="340" height="148" rx="8" fill="rgba(76, 29, 149, 0.45)" stroke="#c4b5fd" stroke-width="2"/>
-        <rect x="470" y="290" width="340" height="28" rx="8" fill="rgba(109, 40, 217, 0.75)"/>
-        <text x="484" y="308" fill="#ffffff" font-size="12" font-weight="700">devices ★ 核心实体</text>
-        <rect x="768" y="297" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
-        <text x="784" y="307" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
-        <text x="484" y="335" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, variant_id)  ·  可售具体规格</text>
-        <text x="484" y="352" fill="#cbd5e1" font-size="9">model_id · variant_code · brand · display_name</text>
-        <text x="484" y="369" fill="#94a3b8" font-size="9">category · aliases[] · region · retail_model · hw_rev</text>
-        <text x="484" y="386" fill="#94a3b8" font-size="9">power · specs (jsonb) · independent_units &gt; 0</text>
-        <text x="484" y="405" fill="#fb7185" font-size="8.2">UQ  (V, model_id, variant_code)</text>
-        <text x="484" y="422" fill="#fb7185" font-size="8.2">UQ  (V, brand, region, retail_model, coalesce(hw,'?'))</text>
+        <rect x="480" y="422" width="360" height="148" rx="8" fill="#0f172a"/>
+        <rect x="480" y="422" width="360" height="148" rx="8" fill="rgba(76, 29, 149, 0.45)" stroke="#c4b5fd" stroke-width="2"/>
+        <rect x="480" y="422" width="360" height="28" rx="8" fill="rgba(109, 40, 217, 0.75)"/>
+        <text x="494" y="440" fill="#ffffff" font-size="12" font-weight="700">devices ★ 核心实体</text>
+        <rect x="798" y="429" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
+        <text x="814" y="439" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
+        <text x="494" y="467" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, variant_id)  ·  可售具体规格</text>
+        <text x="494" y="484" fill="#cbd5e1" font-size="9">model_id · variant_code · brand · display_name</text>
+        <text x="494" y="501" fill="#94a3b8" font-size="9">category · aliases[] · region · retail_model · hw_rev</text>
+        <text x="494" y="518" fill="#94a3b8" font-size="9">power · specs (jsonb) · independent_units &gt; 0</text>
+        <text x="494" y="537" fill="#fb7185" font-size="8.2">UQ  (V, model_id, variant_code)</text>
+        <text x="494" y="554" fill="#fb7185" font-size="8.2">UQ  (V, brand, region, retail_model, coalesce(hw,'?'))</text>
 
         <!-- 6. protocols -->
-        <rect x="890" y="290" width="340" height="148" rx="8" fill="#0f172a"/>
-        <rect x="890" y="290" width="340" height="148" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
-        <rect x="890" y="290" width="340" height="28" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
-        <text x="904" y="308" fill="#f8fafc" font-size="11.5" font-weight="700">protocols</text>
-        <rect x="1188" y="297" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
-        <text x="1204" y="307" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
-        <text x="904" y="335" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, protocol_id)</text>
-        <text x="904" y="355" fill="#fb7185" font-size="9">UQ  (release_id, code)</text>
-        <text x="904" y="375" fill="#cbd5e1" font-size="9">code · layer · name</text>
-        <text x="904" y="398" fill="#64748b" font-size="8.5">区分 Wi-Fi / BLE / Bluetooth Mesh /</text>
-        <text x="904" y="414" fill="#64748b" font-size="8.5">Zigbee / Thread / Matter，支持跨层并存</text>
+        <rect x="920" y="422" width="350" height="148" rx="8" fill="#0f172a"/>
+        <rect x="920" y="422" width="350" height="148" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
+        <rect x="920" y="422" width="350" height="28" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
+        <text x="934" y="440" fill="#f8fafc" font-size="11.5" font-weight="700">protocols</text>
+        <rect x="1228" y="429" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
+        <text x="1244" y="439" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
+        <text x="934" y="467" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, protocol_id)</text>
+        <text x="934" y="487" fill="#fb7185" font-size="9">UQ  (release_id, code)</text>
+        <text x="934" y="507" fill="#cbd5e1" font-size="9">code · layer · name</text>
+        <text x="934" y="530" fill="#64748b" font-size="8.5">区分 Wi-Fi / BLE / Bluetooth Mesh /</text>
+        <text x="934" y="546" fill="#64748b" font-size="8.5">Zigbee / Thread / Matter，支持跨层并存</text>
 
         <!-- 7. device_capabilities -->
-        <rect x="50" y="476" width="340" height="118" rx="8" fill="#0f172a"/>
-        <rect x="50" y="476" width="340" height="118" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
-        <rect x="50" y="476" width="340" height="26" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
-        <text x="64" y="493" fill="#f8fafc" font-size="11" font-weight="700">device_capabilities</text>
-        <rect x="348" y="482" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
-        <text x="364" y="492" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
-        <text x="64" y="519" fill="#fbbf24" font-size="8.8" font-weight="600">PK  (V, spec_urn, siid, member_kind, iid)</text>
-        <text x="64" y="537" fill="#cbd5e1" font-size="8.8">service_code · member_code · access[] · value_format</text>
-        <text x="64" y="555" fill="#94a3b8" font-size="8.8">parameters (jsonb)</text>
-        <text x="64" y="575" fill="#a78bfa" font-size="8.2">CHK siid&gt;0, iid&gt;0, member_kind ∈ {property,event,action}</text>
+        <rect x="50" y="608" width="350" height="118" rx="8" fill="#0f172a"/>
+        <rect x="50" y="608" width="350" height="118" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
+        <rect x="50" y="608" width="350" height="26" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
+        <text x="64" y="625" fill="#f8fafc" font-size="11" font-weight="700">device_capabilities</text>
+        <rect x="358" y="614" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
+        <text x="374" y="624" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
+        <text x="64" y="651" fill="#fbbf24" font-size="8.8" font-weight="600">PK  (V, spec_urn, siid, member_kind, iid)</text>
+        <text x="64" y="669" fill="#cbd5e1" font-size="8.8">service_code · member_code · access[] · value_format</text>
+        <text x="64" y="687" fill="#94a3b8" font-size="8.8">parameters (jsonb)</text>
+        <text x="64" y="707" fill="#a78bfa" font-size="8.2">CHK siid&gt;0, iid&gt;0, member_kind ∈ {property,event,action}</text>
 
         <!-- 8. platforms -->
-        <rect x="470" y="476" width="340" height="118" rx="8" fill="#0f172a"/>
-        <rect x="470" y="476" width="340" height="118" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
-        <rect x="470" y="476" width="340" height="26" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
-        <text x="484" y="493" fill="#f8fafc" font-size="11" font-weight="700">platforms</text>
-        <rect x="768" y="482" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
-        <text x="784" y="492" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
-        <text x="484" y="519" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, platform_id)</text>
-        <text x="484" y="539" fill="#cbd5e1" font-size="9">name · region</text>
-        <text x="484" y="562" fill="#64748b" font-size="8.5">区分米家、Aqara Home、Home Assistant、</text>
-        <text x="484" y="578" fill="#64748b" font-size="8.5">独立运行等执行环境（未知平台不做通配）</text>
+        <rect x="480" y="608" width="360" height="118" rx="8" fill="#0f172a"/>
+        <rect x="480" y="608" width="360" height="118" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
+        <rect x="480" y="608" width="360" height="26" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
+        <text x="494" y="625" fill="#f8fafc" font-size="11" font-weight="700">platforms</text>
+        <rect x="798" y="614" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
+        <text x="814" y="624" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
+        <text x="494" y="651" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, platform_id)</text>
+        <text x="494" y="671" fill="#cbd5e1" font-size="9">name · region</text>
+        <text x="494" y="694" fill="#64748b" font-size="8.5">区分米家、Aqara Home、Home Assistant、</text>
+        <text x="494" y="710" fill="#64748b" font-size="8.5">独立运行等执行环境（未知平台不做通配）</text>
 
         <!-- 9. device_protocols -->
-        <rect x="890" y="476" width="340" height="118" rx="8" fill="#0f172a"/>
-        <rect x="890" y="476" width="340" height="118" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
-        <rect x="890" y="476" width="340" height="26" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
-        <text x="904" y="493" fill="#f8fafc" font-size="11" font-weight="700">device_protocols</text>
-        <rect x="1188" y="482" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
-        <text x="1204" y="492" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
-        <text x="904" y="519" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, interface_id)</text>
-        <text x="904" y="537" fill="#38bdf8" font-size="8.8">FK  variant_id → devices · protocol_id → protocols</text>
-        <text x="904" y="555" fill="#cbd5e1" font-size="8.8">protocol_version · role · purpose · frequency</text>
-        <text x="904" y="575" fill="#64748b" font-size="8.2">显式区分用途与角色（如 coordinator vs end_device）</text>
+        <rect x="920" y="608" width="350" height="118" rx="8" fill="#0f172a"/>
+        <rect x="920" y="608" width="350" height="118" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
+        <rect x="920" y="608" width="350" height="26" rx="8" fill="rgba(76, 29, 149, 0.65)"/>
+        <text x="934" y="625" fill="#f8fafc" font-size="11" font-weight="700">device_protocols</text>
+        <rect x="1228" y="614" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
+        <text x="1244" y="624" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
+        <text x="934" y="651" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, interface_id)</text>
+        <text x="934" y="669" fill="#38bdf8" font-size="8.8">FK  variant_id → devices · protocol_id → protocols</text>
+        <text x="934" y="687" fill="#cbd5e1" font-size="8.8">protocol_version · role · purpose · frequency</text>
+        <text x="934" y="707" fill="#64748b" font-size="8.2">显式区分用途与角色（如 coordinator vs end_device）</text>
 
         <!-- 10. device_prices -->
-        <rect x="50" y="680" width="340" height="160" rx="8" fill="#0f172a"/>
-        <rect x="50" y="680" width="340" height="160" rx="8" fill="rgba(6, 78, 59, 0.35)" stroke="#34d399" stroke-width="1.5"/>
-        <rect x="50" y="680" width="340" height="28" rx="8" fill="rgba(6, 78, 59, 0.72)"/>
-        <text x="64" y="698" fill="#f8fafc" font-size="11.5" font-weight="700">device_prices</text>
-        <rect x="348" y="687" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
-        <text x="364" y="697" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
-        <text x="64" y="726" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, price_id)</text>
-        <text x="64" y="744" fill="#38bdf8" font-size="9">FK  (release_id, variant_id) → devices</text>
-        <text x="64" y="762" fill="#cbd5e1" font-size="9">amount_fen (bigint) · currency · channel</text>
-        <text x="64" y="780" fill="#94a3b8" font-size="9">observed_at (nullable) · is_reference (bool)</text>
-        <text x="64" y="800" fill="#34d399" font-size="8.3">CHK amount_fen ∈ [0, 2⁵³-1] · currency = 'CNY'</text>
-        <text x="64" y="820" fill="#fb7185" font-size="8.3">UQ  (V, variant_id) WHERE is_reference  [至多 1 参考价]</text>
+        <rect x="50" y="812" width="350" height="164" rx="8" fill="#0f172a"/>
+        <rect x="50" y="812" width="350" height="164" rx="8" fill="rgba(6, 78, 59, 0.35)" stroke="#34d399" stroke-width="1.5"/>
+        <rect x="50" y="812" width="350" height="28" rx="8" fill="rgba(6, 78, 59, 0.72)"/>
+        <text x="64" y="830" fill="#f8fafc" font-size="11.5" font-weight="700">device_prices</text>
+        <rect x="358" y="819" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
+        <text x="374" y="829" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
+        <text x="64" y="858" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, price_id)</text>
+        <text x="64" y="876" fill="#38bdf8" font-size="9">FK  (release_id, variant_id) → devices</text>
+        <text x="64" y="894" fill="#cbd5e1" font-size="9">amount_fen (bigint) · currency · channel</text>
+        <text x="64" y="912" fill="#94a3b8" font-size="9">observed_at (nullable) · is_reference (bool)</text>
+        <text x="64" y="932" fill="#34d399" font-size="8.3">CHK amount_fen ∈ [0, 2⁵³-1] · currency = 'CNY'</text>
+        <text x="64" y="952" fill="#fb7185" font-size="8.3">UQ  (V, variant_id) WHERE is_reference  [至多 1 参考价]</text>
 
         <!-- 11. device_relations -->
-        <rect x="430" y="680" width="440" height="160" rx="8" fill="#0f172a"/>
-        <rect x="430" y="680" width="440" height="160" rx="8" fill="rgba(6, 78, 59, 0.42)" stroke="#6ee7b7" stroke-width="1.8"/>
-        <rect x="430" y="680" width="440" height="28" rx="8" fill="rgba(6, 78, 59, 0.8)"/>
-        <text x="444" y="698" fill="#ffffff" font-size="11.5" font-weight="700">device_relations ★ 判定事实表</text>
-        <text x="856" y="698" fill="#6ee7b7" font-size="8.5" text-anchor="end">支持 / 明确否认并存</text>
-        <text x="444" y="726" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, fact_id)</text>
-        <text x="444" y="744" fill="#38bdf8" font-size="8.8">FK  subject_id / object_id / via_gateway_id → devices</text>
-        <text x="444" y="761" fill="#38bdf8" font-size="8.8">FK  platform_id → platforms · protocol_id → protocols</text>
-        <text x="444" y="779" fill="#cbd5e1" font-size="8.8">relation · capability · value · integration · mode · conditions</text>
-        <text x="444" y="799" fill="#34d399" font-size="8.3">CHK verdict ∈ {supports, denies} · cardinality(evidence_ids) &gt; 0</text>
-        <text x="444" y="819" fill="#64748b" font-size="8.2">IDX (V, subject_id, relation) · (V, object_id, relation) WHERE NOT NULL</text>
+        <rect x="440" y="812" width="460" height="164" rx="8" fill="#0f172a"/>
+        <rect x="440" y="812" width="460" height="164" rx="8" fill="rgba(6, 78, 59, 0.42)" stroke="#6ee7b7" stroke-width="1.8"/>
+        <rect x="440" y="812" width="460" height="28" rx="8" fill="rgba(6, 78, 59, 0.8)"/>
+        <text x="454" y="830" fill="#ffffff" font-size="11.5" font-weight="700">device_relations ★ 判定事实表</text>
+        <text x="886" y="830" fill="#6ee7b7" font-size="8.5" text-anchor="end">支持 / 明确否认并存</text>
+        <text x="454" y="858" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, fact_id)</text>
+        <text x="454" y="876" fill="#38bdf8" font-size="8.8">FK  subject_id / object_id / via_gateway_id → devices</text>
+        <text x="454" y="893" fill="#38bdf8" font-size="8.8">FK  platform_id → platforms · protocol_id → protocols</text>
+        <text x="454" y="911" fill="#cbd5e1" font-size="8.8">relation · capability · value · integration · mode · conditions</text>
+        <text x="454" y="931" fill="#34d399" font-size="8.3">CHK verdict ∈ {supports, denies} · cardinality(evidence_ids) &gt; 0</text>
+        <text x="454" y="951" fill="#64748b" font-size="8.2">IDX (V, subject_id, relation) · (V, object_id, relation) WHERE NOT NULL</text>
 
         <!-- 12. relation_evidence -->
-        <rect x="910" y="680" width="320" height="160" rx="8" fill="#0f172a"/>
-        <rect x="910" y="680" width="320" height="160" rx="8" fill="rgba(6, 78, 59, 0.35)" stroke="#34d399" stroke-width="1.5"/>
-        <rect x="910" y="680" width="320" height="28" rx="8" fill="rgba(6, 78, 59, 0.72)"/>
-        <text x="924" y="698" fill="#f8fafc" font-size="11.5" font-weight="700">relation_evidence</text>
-        <rect x="1188" y="687" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
-        <text x="1204" y="697" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
-        <text x="924" y="726" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, fact_id, evidence_id)</text>
-        <text x="924" y="746" fill="#38bdf8" font-size="9">FK  (V, fact_id) → device_relations</text>
-        <text x="924" y="764" fill="#38bdf8" font-size="9">FK  (V, evidence_id) → evidence</text>
-        <text x="924" y="790" fill="#94a3b8" font-size="8.5">多对多桥接：一份资料可支撑多条断言，</text>
-        <text x="924" y="808" fill="#94a3b8" font-size="8.5">冲突断言各自保留独立来源，便于撤销反查</text>
+        <rect x="940" y="812" width="330" height="164" rx="8" fill="#0f172a"/>
+        <rect x="940" y="812" width="330" height="164" rx="8" fill="rgba(6, 78, 59, 0.35)" stroke="#34d399" stroke-width="1.5"/>
+        <rect x="940" y="812" width="330" height="28" rx="8" fill="rgba(6, 78, 59, 0.72)"/>
+        <text x="954" y="830" fill="#f8fafc" font-size="11.5" font-weight="700">relation_evidence</text>
+        <rect x="1228" y="819" width="32" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
+        <text x="1244" y="829" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
+        <text x="954" y="858" fill="#fbbf24" font-size="9" font-weight="600">PK  (release_id, fact_id, evidence_id)</text>
+        <text x="954" y="878" fill="#38bdf8" font-size="9">FK  (V, fact_id) → device_relations</text>
+        <text x="954" y="896" fill="#38bdf8" font-size="9">FK  (V, evidence_id) → evidence</text>
+        <text x="954" y="922" fill="#94a3b8" font-size="8.5">多对多桥接：一份资料可支撑多条断言，</text>
+        <text x="954" y="940" fill="#94a3b8" font-size="8.5">冲突断言各自保留独立来源，便于撤销反查</text>
 
         <!-- ================= LEGEND (OUTSIDE ALL ZONES) ================= -->
-        <rect x="24" y="882" width="1232" height="58" rx="8" fill="rgba(15, 23, 42, 0.85)" stroke="#1e293b" stroke-width="1"/>
-        <text x="44" y="905" fill="#f8fafc" font-size="10" font-weight="600">图例 Legend</text>
+        <rect x="24" y="1020" width="1272" height="68" rx="8" fill="rgba(15, 23, 42, 0.85)" stroke="#1e293b" stroke-width="1"/>
+        <text x="44" y="1044" fill="#f8fafc" font-size="10" font-weight="600">图例 Legend</text>
 
-        <rect x="132" y="896" width="14" height="10" rx="2" fill="rgba(8, 51, 68, 0.5)" stroke="#22d3ee" stroke-width="1"/>
-        <text x="152" y="905" fill="#94a3b8" font-size="9">采集与版本层 (3 表)</text>
+        <rect x="130" y="1035" width="14" height="10" rx="2" fill="rgba(8, 51, 68, 0.5)" stroke="#22d3ee" stroke-width="1"/>
+        <text x="150" y="1044" fill="#94a3b8" font-size="8.8">采集与版本层 (3 表)</text>
 
-        <rect x="278" y="896" width="14" height="10" rx="2" fill="rgba(76, 29, 149, 0.5)" stroke="#a78bfa" stroke-width="1"/>
-        <text x="298" y="905" fill="#94a3b8" font-size="9">商品与接口层 (6 表)</text>
+        <rect x="270" y="1035" width="14" height="10" rx="2" fill="rgba(124, 45, 18, 0.6)" stroke="#fb923c" stroke-width="1"/>
+        <text x="290" y="1044" fill="#fdba74" font-size="8.8">RAG 同步队列 (1 表 + 触发器)</text>
 
-        <rect x="424" y="896" width="14" height="10" rx="2" fill="rgba(6, 78, 59, 0.5)" stroke="#34d399" stroke-width="1"/>
-        <text x="444" y="905" fill="#94a3b8" font-size="9">判定事实与价格层 (3 表)</text>
+        <rect x="462" y="1035" width="14" height="10" rx="2" fill="rgba(76, 29, 149, 0.5)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="482" y="1044" fill="#94a3b8" font-size="8.8">商品与接口层 (6 表)</text>
 
-        <line x1="594" y1="901" x2="624" y2="901" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-        <text x="632" y="905" fill="#94a3b8" font-size="9">外键引用 (FK → PK)</text>
+        <rect x="604" y="1035" width="14" height="10" rx="2" fill="rgba(6, 78, 59, 0.5)" stroke="#34d399" stroke-width="1"/>
+        <text x="624" y="1044" fill="#94a3b8" font-size="8.8">事实与价格层 (3 表)</text>
 
-        <line x1="756" y1="901" x2="786" y2="901" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow-amber)"/>
-        <text x="794" y="905" fill="#94a3b8" font-size="9">同版逻辑关联 (spec_urn)</text>
+        <line x1="744" y1="1040" x2="774" y2="1040" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+        <text x="782" y="1044" fill="#94a3b8" font-size="8.8">外键 FK → PK</text>
 
-        <rect x="946" y="894" width="26" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
-        <text x="959" y="904" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
-        <text x="980" y="905" fill="#94a3b8" font-size="9">含 FK (release_id, evidence_id) → evidence</text>
+        <line x1="876" y1="1040" x2="906" y2="1040" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow-amber)"/>
+        <text x="914" y="1044" fill="#94a3b8" font-size="8.8">同版逻辑关联</text>
 
-        <text x="44" y="928" fill="#64748b" font-size="8.5">注：图中 V 代表 release_id；所有快照表外键均携带 release_id，在数据库层严格禁止跨版本拼接。</text>
+        <rect x="1008" y="1033" width="26" height="14" rx="3" fill="rgba(251, 191, 36, 0.2)" stroke="#fbbf24" stroke-width="0.8"/>
+        <text x="1021" y="1043" fill="#fbbf24" font-size="8" text-anchor="middle">EV</text>
+        <text x="1042" y="1044" fill="#94a3b8" font-size="8.8">含 FK (V, evidence_id) → evidence</text>
+
+        <text x="44" y="1072" fill="#64748b" font-size="8.5">注：图中 V 代表 release_id；10 张快照表的所有外键均携带 release_id，在数据库层严格禁止跨版本拼接；rag_outbox 位于采集审核链路，不依赖 release_id。</text>
       </svg>
     </div>
 
     <!-- Section 2: Neo4j Graph Projection -->
     <div class="section-title">
-      <h2>2. Neo4j 5.26 图投影模型 (Graph Projection)</h2>
-      <span>从同一 PostgreSQL 快照按版本幂等构建 · 仅存可查询有向关系</span>
+      <h2>2. Neo4j 2026.11.0 图投影模型 (Cypher 25 图类型 · 001_graph_type.cypher)</h2>
+      <span>实线 = 当前已同步写入的 3 类边 · 虚线 = 图类型已定义预留、待接入数据的 3 类边</span>
     </div>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 460" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 1320 486" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <pattern id="grid2" width="40" height="40" patternUnits="userSpaceOnUse">
             <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
@@ -628,105 +665,261 @@
           </marker>
         </defs>
 
-        <rect width="1280" height="460" fill="url(#grid2)"/>
+        <rect width="1320" height="486" fill="url(#grid2)"/>
 
         <!-- ================= GRAPH EDGES ================= -->
-        <!-- Model -> Brand -->
-        <path d="M 520 185 C 420 185, 410 88, 302 88" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#g-arrow-slate)"/>
-        <rect x="352" y="108" width="96" height="18" rx="4" fill="#020617" stroke="#334155" stroke-width="0.8"/>
-        <text x="400" y="120" fill="#cbd5e1" font-size="8.5" text-anchor="middle">:OF_BRAND</text>
+        <!-- Model -> Brand (IMPLEMENTED: solid) -->
+        <path d="M 540 190 C 440 190, 425 90, 312 90" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#g-arrow-emerald)"/>
+        <rect x="356" y="106" width="128" height="30" rx="4" fill="#020617" stroke="rgba(52,211,153,0.5)" stroke-width="0.9"/>
+        <text x="420" y="119" fill="#6ee7b7" font-size="8.5" font-weight="600" text-anchor="middle">:OF_BRAND [已实现]</text>
+        <text x="420" y="131" fill="#94a3b8" font-size="7.4" text-anchor="middle">version · evidenceId</text>
 
-        <!-- Model -> Protocol -->
-        <line x1="520" y1="215" x2="302" y2="215" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#g-arrow-cyan)"/>
-        <rect x="334" y="198" width="144" height="32" rx="4" fill="#020617" stroke="rgba(34,211,238,0.45)" stroke-width="0.8"/>
-        <text x="406" y="211" fill="#67e8f9" font-size="8.5" font-weight="600" text-anchor="middle">:SUPPORTS_PROTOCOL</text>
-        <text x="406" y="224" fill="#94a3b8" font-size="7.5" text-anchor="middle">role · purpose · version · freq</text>
+        <!-- Model -> Protocol (RESERVED: dashed) -->
+        <line x1="540" y1="222" x2="312" y2="222" stroke="#22d3ee" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#g-arrow-cyan)"/>
+        <rect x="342" y="203" width="166" height="34" rx="4" fill="#020617" stroke="rgba(34,211,238,0.45)" stroke-width="0.9"/>
+        <text x="425" y="217" fill="#67e8f9" font-size="8.3" font-weight="600" text-anchor="middle">:SUPPORTS_PROTOCOL [预留]</text>
+        <text x="425" y="230" fill="#94a3b8" font-size="7.4" text-anchor="middle">role · protocolVersion · evidenceId</text>
 
-        <!-- Model -> Evidence -->
-        <path d="M 520 245 C 420 245, 410 342, 302 342" fill="none" stroke="#fbbf24" stroke-width="1.6" marker-end="url(#g-arrow-amber)"/>
-        <rect x="348" y="302" width="108" height="28" rx="4" fill="#020617" stroke="rgba(251,191,36,0.45)" stroke-width="0.8"/>
-        <text x="402" y="314" fill="#fbbf24" font-size="8.5" font-weight="600" text-anchor="middle">:CITES</text>
-        <text x="402" y="325" fill="#94a3b8" font-size="7.5" text-anchor="middle">via factId 回查断言依据</text>
+        <!-- Model -> Evidence (IMPLEMENTED: solid) -->
+        <path d="M 540 254 C 440 254, 425 352, 312 352" fill="none" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#g-arrow-amber)"/>
+        <rect x="350" y="308" width="142" height="32" rx="4" fill="#020617" stroke="rgba(251,191,36,0.5)" stroke-width="0.9"/>
+        <text x="421" y="321" fill="#fbbf24" font-size="8.5" font-weight="600" text-anchor="middle">:CITES [已实现]</text>
+        <text x="421" y="334" fill="#94a3b8" font-size="7.4" text-anchor="middle">version · factId (当前用 evidenceId)</text>
 
-        <!-- Model -> Model self-loop (PAIRS_WITH / REQUIRES_GATEWAY) -->
-        <path d="M 590 155 C 590 72, 690 72, 690 153" fill="none" stroke="#c4b5fd" stroke-width="1.8" marker-end="url(#g-arrow-violet)"/>
-        <rect x="526" y="42" width="228" height="44" rx="5" fill="#020617" stroke="rgba(167,139,250,0.55)" stroke-width="1"/>
-        <text x="640" y="57" fill="#c4b5fd" font-size="8.5" font-weight="600" text-anchor="middle">:PAIRS_WITH · :REQUIRES_GATEWAY</text>
-        <text x="640" y="70" fill="#94a3b8" font-size="7.5" text-anchor="middle">指向具体网关 Model · 保留 verdict / protocol / 固件范围</text>
-        <text x="640" y="81" fill="#64748b" font-size="7" text-anchor="middle">(不从同协议自动推断，仅投影已核实事实)</text>
+        <!-- Model -> Model self-loop (PAIRS_WITH: RESERVED dashed) -->
+        <path d="M 610 160 C 610 74, 710 74, 710 158" fill="none" stroke="#c4b5fd" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#g-arrow-violet)"/>
+        <rect x="536" y="38" width="248" height="48" rx="5" fill="#020617" stroke="rgba(167,139,250,0.55)" stroke-width="1"/>
+        <text x="660" y="54" fill="#c4b5fd" font-size="8.5" font-weight="600" text-anchor="middle">:PAIRS_WITH [图类型已预留]</text>
+        <text x="660" y="67" fill="#94a3b8" font-size="7.5" text-anchor="middle">version · factId · integration · verdict · protocolId</text>
+        <text x="660" y="79" fill="#64748b" font-size="7.2" text-anchor="middle">指向具体网关 Model（不从同协议自动推断）</text>
 
-        <!-- Model -> Platform -->
-        <path d="M 760 192 C 850 192, 860 122, 958 122" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#g-arrow-emerald)"/>
-        <rect x="780" y="96" width="160" height="72" rx="5" fill="#020617" stroke="rgba(52,211,153,0.45)" stroke-width="0.8"/>
-        <text x="860" y="111" fill="#6ee7b7" font-size="8.5" font-weight="600" text-anchor="middle">:SUPPORTS_PLATFORM</text>
-        <text x="860" y="125" fill="#6ee7b7" font-size="8.5" font-weight="600" text-anchor="middle">:EMITS_ON</text>
-        <text x="860" y="139" fill="#6ee7b7" font-size="8.5" font-weight="600" text-anchor="middle">:CONTROLLABLE_ON</text>
-        <text x="860" y="153" fill="#6ee7b7" font-size="8.5" font-weight="600" text-anchor="middle">:SUPPORTS_CONDITION</text>
-        <text x="860" y="164" fill="#94a3b8" font-size="7" text-anchor="middle">integration · mode · viaGatewayId</text>
+        <!-- Model -> Platform (SUPPORTS_PLATFORM: RESERVED dashed) -->
+        <path d="M 780 198 C 870 198, 880 124, 988 124" fill="none" stroke="#34d399" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#g-arrow-emerald)"/>
+        <rect x="798" y="106" width="176" height="44" rx="5" fill="#020617" stroke="rgba(52,211,153,0.45)" stroke-width="0.9"/>
+        <text x="886" y="121" fill="#6ee7b7" font-size="8.3" font-weight="600" text-anchor="middle">:SUPPORTS_PLATFORM [预留]</text>
+        <text x="886" y="135" fill="#94a3b8" font-size="7.4" text-anchor="middle">version · integration · mode · verdict</text>
+        <text x="886" y="146" fill="#64748b" font-size="7" text-anchor="middle">(EMITS_ON 等联动边待后续扩展)</text>
 
-        <!-- Model -> Capability -->
-        <path d="M 760 238 C 850 238, 860 302, 958 302" fill="none" stroke="#fb7185" stroke-width="1.8" marker-end="url(#g-arrow-rose)"/>
-        <rect x="780" y="256" width="160" height="72" rx="5" fill="#020617" stroke="rgba(251,113,133,0.45)" stroke-width="0.8"/>
-        <text x="860" y="271" fill="#fda4af" font-size="8.5" font-weight="600" text-anchor="middle">:DECLARES (MIoT 声明)</text>
-        <text x="860" y="285" fill="#fda4af" font-size="8.5" font-weight="600" text-anchor="middle">:HAS_CAPABILITY</text>
-        <text x="860" y="299" fill="#fda4af" font-size="8.5" font-weight="600" text-anchor="middle">:REQUIRES_INSTALLATION</text>
-        <text x="860" y="313" fill="#fda4af" font-size="8.5" font-weight="600" text-anchor="middle">:REQUIRES_GATEWAY (类别)</text>
-        <text x="860" y="324" fill="#94a3b8" font-size="7" text-anchor="middle">接口声明与已核实能力分开建边</text>
+        <!-- Model -> Capability (DECLARES: IMPLEMENTED solid) -->
+        <path d="M 780 246 C 870 246, 880 314, 988 314" fill="none" stroke="#fb7185" stroke-width="1.8" marker-end="url(#g-arrow-rose)"/>
+        <rect x="796" y="274" width="180" height="50" rx="5" fill="#020617" stroke="rgba(251,113,133,0.55)" stroke-width="0.9"/>
+        <text x="886" y="289" fill="#fda4af" font-size="8.5" font-weight="600" text-anchor="middle">:DECLARES [已实现]</text>
+        <text x="886" y="303" fill="#94a3b8" font-size="7.4" text-anchor="middle">specUrn · siid · iid · memberKind</text>
+        <text x="886" y="316" fill="#94a3b8" font-size="7.4" text-anchor="middle">access[] · evidenceId</text>
 
         <!-- ================= GRAPH NODES ================= -->
         <!-- Center: Model -->
-        <rect x="520" y="155" width="240" height="120" rx="14" fill="#0f172a"/>
-        <rect x="520" y="155" width="240" height="120" rx="14" fill="rgba(76, 29, 149, 0.45)" stroke="#c4b5fd" stroke-width="2"/>
-        <text x="640" y="182" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">(:Model)</text>
-        <text x="640" y="201" fill="#c4b5fd" font-size="9" text-anchor="middle">可选规格节点 · 来源 devices</text>
-        <text x="640" y="222" fill="#fbbf24" font-size="8.5" text-anchor="middle">Key: (version, variantId)</text>
-        <text x="640" y="239" fill="#94a3b8" font-size="8.5" text-anchor="middle">props: modelId · category · region</text>
-        <text x="640" y="256" fill="#64748b" font-size="8" text-anchor="middle">所有业务边带 version, factId, verdict</text>
+        <rect x="540" y="160" width="240" height="124" rx="14" fill="#0f172a"/>
+        <rect x="540" y="160" width="240" height="124" rx="14" fill="rgba(76, 29, 149, 0.45)" stroke="#c4b5fd" stroke-width="2"/>
+        <text x="660" y="186" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">(:Model)</text>
+        <text x="660" y="205" fill="#c4b5fd" font-size="8.8" text-anchor="middle">可选规格节点 · 来源 devices</text>
+        <text x="660" y="226" fill="#fbbf24" font-size="8.5" font-weight="600" text-anchor="middle">KEY: (version, variantId)</text>
+        <text x="660" y="244" fill="#cbd5e1" font-size="8.3" text-anchor="middle">modelId · name · sku (NOT NULL)</text>
+        <text x="660" y="264" fill="#64748b" font-size="7.8" text-anchor="middle">Cypher 25 强类型属性与键约束</text>
 
         <!-- Left 1: Brand -->
-        <rect x="60" y="50" width="240" height="76" rx="10" fill="#0f172a"/>
-        <rect x="60" y="50" width="240" height="76" rx="10" fill="rgba(30, 41, 59, 0.55)" stroke="#94a3b8" stroke-width="1.5"/>
-        <text x="180" y="75" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Brand)</text>
-        <text x="180" y="94" fill="#fbbf24" font-size="8.5" text-anchor="middle">Key: (version, brand)</text>
-        <text x="180" y="111" fill="#94a3b8" font-size="8" text-anchor="middle">按已审核品牌分组 (devices.brand)</text>
+        <rect x="50" y="52" width="260" height="76" rx="10" fill="#0f172a"/>
+        <rect x="50" y="52" width="260" height="76" rx="10" fill="rgba(6, 78, 59, 0.35)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="180" y="77" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Brand)</text>
+        <text x="180" y="96" fill="#fbbf24" font-size="8.5" font-weight="600" text-anchor="middle">KEY: (version, brandId)</text>
+        <text x="180" y="113" fill="#94a3b8" font-size="8" text-anchor="middle">按已审核品牌分组 (devices.brand)</text>
 
         <!-- Left 2: Protocol -->
-        <rect x="60" y="177" width="240" height="76" rx="10" fill="#0f172a"/>
-        <rect x="60" y="177" width="240" height="76" rx="10" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
-        <text x="180" y="202" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Protocol)</text>
-        <text x="180" y="221" fill="#fbbf24" font-size="8.5" text-anchor="middle">Key: (version, protocolId)</text>
-        <text x="180" y="238" fill="#94a3b8" font-size="8" text-anchor="middle">code (zigbee/ble/wifi...) · layer</text>
+        <rect x="50" y="184" width="260" height="76" rx="10" fill="#0f172a"/>
+        <rect x="50" y="184" width="260" height="76" rx="10" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="180" y="209" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Protocol)</text>
+        <text x="180" y="228" fill="#fbbf24" font-size="8.5" font-weight="600" text-anchor="middle">KEY: (version, code)</text>
+        <text x="180" y="245" fill="#94a3b8" font-size="8" text-anchor="middle">props: name (zigbee / ble / wifi...)</text>
 
         <!-- Left 3: Evidence -->
-        <rect x="60" y="304" width="240" height="76" rx="10" fill="#0f172a"/>
-        <rect x="60" y="304" width="240" height="76" rx="10" fill="rgba(120, 53, 15, 0.32)" stroke="#fbbf24" stroke-width="1.5"/>
-        <text x="180" y="329" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Evidence)</text>
-        <text x="180" y="348" fill="#fbbf24" font-size="8.5" text-anchor="middle">Key: (version, evidenceId)</text>
-        <text x="180" y="365" fill="#94a3b8" font-size="8" text-anchor="middle">来源 relation_evidence · 支持证据回查</text>
+        <rect x="50" y="314" width="260" height="82" rx="10" fill="#0f172a"/>
+        <rect x="50" y="314" width="260" height="82" rx="10" fill="rgba(120, 53, 15, 0.32)" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="180" y="338" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Evidence)</text>
+        <text x="180" y="357" fill="#fbbf24" font-size="8.5" font-weight="600" text-anchor="middle">KEY: (version, evidenceId)</text>
+        <text x="180" y="374" fill="#cbd5e1" font-size="8" text-anchor="middle">url · kind (NOT NULL) · locator</text>
+        <text x="180" y="388" fill="#94a3b8" font-size="7.6" text-anchor="middle">支持从图节点直接回溯原始来源</text>
 
         <!-- Right 1: Platform -->
-        <rect x="960" y="64" width="260" height="116" rx="10" fill="#0f172a"/>
-        <rect x="960" y="64" width="260" height="116" rx="10" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-        <text x="1090" y="90" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Platform)</text>
-        <text x="1090" y="109" fill="#fbbf24" font-size="8.5" text-anchor="middle">Key: (version, platformId)</text>
-        <text x="1090" y="128" fill="#cbd5e1" font-size="8.5" text-anchor="middle">米家 / Aqara Home / HA / 独立运行</text>
-        <text x="1090" y="147" fill="#94a3b8" font-size="8" text-anchor="middle">查询示例：同一 Platform 上匹配</text>
-        <text x="1090" y="162" fill="#94a3b8" font-size="8" text-anchor="middle">Sensor-[:EMITS_ON]→P←[:CONTROLLABLE_ON]-Lamp</text>
+        <rect x="990" y="66" width="280" height="114" rx="10" fill="#0f172a"/>
+        <rect x="990" y="66" width="280" height="114" rx="10" fill="rgba(6, 78, 59, 0.35)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="1130" y="92" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Platform)</text>
+        <text x="1130" y="111" fill="#fbbf24" font-size="8.5" font-weight="600" text-anchor="middle">KEY: (version, platformId)</text>
+        <text x="1130" y="130" fill="#cbd5e1" font-size="8.4" text-anchor="middle">props: name (米家 / Aqara / HA / 独立运行)</text>
+        <text x="1130" y="150" fill="#94a3b8" font-size="7.8" text-anchor="middle">图类型已预留 SUPPORTS_PLATFORM；</text>
+        <text x="1130" y="164" fill="#94a3b8" font-size="7.8" text-anchor="middle">EMITS_ON / CONTROLLABLE_ON 规划中</text>
 
         <!-- Right 2: Capability -->
-        <rect x="960" y="244" width="260" height="116" rx="10" fill="#0f172a"/>
-        <rect x="960" y="244" width="260" height="116" rx="10" fill="rgba(136, 19, 55, 0.38)" stroke="#fb7185" stroke-width="1.5"/>
-        <text x="1090" y="270" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Capability)</text>
-        <text x="1090" y="289" fill="#fbbf24" font-size="8.5" text-anchor="middle">Key: (version, service, kind, code)</text>
-        <text x="1090" y="308" fill="#cbd5e1" font-size="8.5" text-anchor="middle">区分接口声明 (DECLARES) 与</text>
-        <text x="1090" y="324" fill="#cbd5e1" font-size="8.5" text-anchor="middle">已核实业务能力 (HAS_CAPABILITY)</text>
-        <text x="1090" y="343" fill="#94a3b8" font-size="8" text-anchor="middle">多通道保留完整 (specUrn, siid, kind, iid)</text>
+        <rect x="990" y="256" width="280" height="114" rx="10" fill="#0f172a"/>
+        <rect x="990" y="256" width="280" height="114" rx="10" fill="rgba(136, 19, 55, 0.38)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="1130" y="282" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">(:Capability)</text>
+        <text x="1130" y="301" fill="#fbbf24" font-size="8.5" font-weight="600" text-anchor="middle">KEY: (version, capabilityId)</text>
+        <text x="1130" y="320" fill="#cbd5e1" font-size="8.4" text-anchor="middle">当前由 MIoT 规格接口声明投影 (:DECLARES)</text>
+        <text x="1130" y="340" fill="#94a3b8" font-size="7.8" text-anchor="middle">多通道信息保留在边属性 (specUrn, siid, iid)</text>
+        <text x="1130" y="354" fill="#94a3b8" font-size="7.8" text-anchor="middle">HAS_CAPABILITY / REQUIRES_* 待后续接入</text>
 
-        <!-- Bottom Boundary Note (Outside nodes) -->
-        <rect x="24" y="402" width="1232" height="44" rx="8" fill="rgba(15, 23, 42, 0.85)" stroke="#1e293b" stroke-width="1"/>
-        <text x="44" y="421" fill="#fb7185" font-size="9.5" font-weight="600">投影边界与降级策略：</text>
-        <text x="148" y="421" fill="#cbd5e1" font-size="9">不写入价格 (device_prices)、家庭实物 (instanceId)、用户数据与 GATEWAY_HINT。</text>
-        <text x="44" y="437" fill="#94a3b8" font-size="8.5">图仅提供候选事实；Go 复核固件范围、安装前提、冲突断言与预算；Neo4j 滞后/失败时可回查 PostgreSQL 且不影响已生效快照。</text>
+        <!-- Bottom Boundary Note -->
+        <rect x="24" y="420" width="1272" height="52" rx="8" fill="rgba(15, 23, 42, 0.85)" stroke="#1e293b" stroke-width="1"/>
+        <text x="44" y="440" fill="#fb7185" font-size="9.5" font-weight="600">投影边界与实现口径：</text>
+        <text x="166" y="440" fill="#cbd5e1" font-size="8.8">不写入价格 (device_prices)、家庭实物 (instanceId)、用户数据与 GATEWAY_HINT；支持 Docker 评估版或本机 Desktop 实例 (HOMEPILOT_GRAPH=desktop)。</text>
+        <text x="44" y="458" fill="#94a3b8" font-size="8.5">图仅提供候选事实；Go 复核固件范围、安装前提、冲突断言与预算；Neo4j 滞后或不可用时可回查 PostgreSQL 且不影响已生效快照。</text>
+      </svg>
+    </div>
+
+    <!-- Section 3: Qdrant Hybrid Index & Sync Dataflow -->
+    <div class="section-title">
+      <h2>3. Qdrant v1.21.0 混合检索索引与读写分离数据流 (rag/vector_index.py)</h2>
+      <span>稠密向量 + BM25 稀疏向量共存于 homepilot_hybrid_v1 · id=0 Manifest 原子切换世代 · 在线查询强核验 PG 哈希</span>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1320 490" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <pattern id="grid3" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+          </pattern>
+          <marker id="q-arrow-cyan" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+            <polygon points="0 0, 9 3.5, 0 7" fill="#22d3ee"/>
+          </marker>
+          <marker id="q-arrow-emerald" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+            <polygon points="0 0, 9 3.5, 0 7" fill="#34d399"/>
+          </marker>
+          <marker id="q-arrow-orange" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+            <polygon points="0 0, 9 3.5, 0 7" fill="#fb923c"/>
+          </marker>
+          <marker id="q-arrow-violet" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+            <polygon points="0 0, 9 3.5, 0 7" fill="#a78bfa"/>
+          </marker>
+          <marker id="q-arrow-rose" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+            <polygon points="0 0, 9 3.5, 0 7" fill="#fb7185"/>
+          </marker>
+        </defs>
+
+        <rect width="1320" height="490" fill="url(#grid3)"/>
+
+        <!-- Left Boundary: PostgreSQL Source -->
+        <rect x="24" y="24" width="290" height="378" rx="12" fill="rgba(8, 51, 68, 0.14)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="40" y="46" fill="#22d3ee" font-size="10.5" font-weight="600">PostgreSQL 17 · 事实真源</text>
+
+        <!-- Middle Boundary: Go + FastAPI Services -->
+        <rect x="352" y="24" width="446" height="378" rx="12" fill="rgba(6, 78, 59, 0.12)" stroke="#34d399" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="368" y="46" fill="#34d399" font-size="10.5" font-weight="600">Go Admin + FastAPI BGE 常驻检索服务</text>
+
+        <!-- Right Boundary: Qdrant Storage -->
+        <rect x="836" y="24" width="460" height="378" rx="12" fill="rgba(251, 146, 60, 0.1)" stroke="#fb923c" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="852" y="46" fill="#fdba74" font-size="10.5" font-weight="600">Qdrant v1.21.0 · 本地混合向量索引</text>
+
+        <!-- ================= ARROWS ================= -->
+        <!-- PG collection_items -> Go Build/Sync -->
+        <line x1="296" y1="112" x2="372" y2="112" stroke="#fb923c" stroke-width="1.6" marker-end="url(#q-arrow-orange)"/>
+        <rect x="302" y="95" width="62" height="14" rx="3" fill="#020617"/>
+        <text x="333" y="105" fill="#fdba74" font-size="7.5" text-anchor="middle">全量/增量</text>
+
+        <!-- PG rag_outbox -> Go Worker -->
+        <line x1="296" y1="216" x2="372" y2="152" stroke="#fb923c" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#q-arrow-orange)"/>
+
+        <!-- Go -> FastAPI /index & /sync -->
+        <line x1="575" y1="164" x2="575" y2="212" stroke="#fb923c" stroke-width="1.6" marker-end="url(#q-arrow-orange)"/>
+        <rect x="518" y="178" width="114" height="16" rx="3" fill="#020617"/>
+        <text x="575" y="189" fill="#fdba74" font-size="7.6" text-anchor="middle">POST /index · /sync</text>
+
+        <!-- FastAPI -> Qdrant upsert & manifest switch -->
+        <line x1="776" y1="252" x2="858" y2="150" stroke="#fb923c" stroke-width="1.7" marker-end="url(#q-arrow-orange)"/>
+        <line x1="776" y1="274" x2="858" y2="262" stroke="#fb923c" stroke-width="1.7" marker-end="url(#q-arrow-orange)"/>
+
+        <!-- FastAPI /search <-> Qdrant query_points_groups -->
+        <line x1="776" y1="330" x2="858" y2="296" stroke="#22d3ee" stroke-width="1.7" marker-end="url(#q-arrow-cyan)"/>
+        <rect x="781" y="322" width="72" height="16" rx="3" fill="#020617"/>
+        <text x="817" y="333" fill="#67e8f9" font-size="7.4" text-anchor="middle">分组召回 50</text>
+
+        <!-- Go Admin -> PG Online Hash Verify (routed cleanly down the left gap) -->
+        <path d="M 374 134 L 334 134 L 334 332 L 298 332" fill="none" stroke="#fb7185" stroke-width="1.7" stroke-dasharray="5,3" marker-end="url(#q-arrow-rose)"/>
+        <rect x="299" y="274" width="70" height="16" rx="3" fill="#020617" stroke="rgba(251,113,133,0.45)" stroke-width="0.7"/>
+        <text x="334" y="285" fill="#fda4af" font-size="7.4" text-anchor="middle">Go 核验哈希</text>
+
+        <!-- ================= BOXES ================= -->
+        <!-- PG 1: collection_items -->
+        <rect x="44" y="68" width="252" height="92" rx="8" fill="#0f172a"/>
+        <rect x="44" y="68" width="252" height="92" rx="8" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.4"/>
+        <text x="170" y="90" fill="#f8fafc" font-size="10.5" font-weight="700" text-anchor="middle">collection_items</text>
+        <text x="170" y="108" fill="#cbd5e1" font-size="8.2" text-anchor="middle">ragDataset 视图：已审核商品 + 能力</text>
+        <text x="170" y="125" fill="#67e8f9" font-size="8" text-anchor="middle">SQL 内算每商品证据 SHA-256 (versions)</text>
+        <text x="170" y="143" fill="#94a3b8" font-size="7.8" text-anchor="middle">作为全量建索引与增量同步的数据源</text>
+
+        <!-- PG 2: rag_outbox -->
+        <rect x="44" y="176" width="252" height="84" rx="8" fill="#0f172a"/>
+        <rect x="44" y="176" width="252" height="84" rx="8" fill="rgba(124, 45, 18, 0.35)" stroke="#fb923c" stroke-width="1.4"/>
+        <text x="170" y="198" fill="#fdba74" font-size="10.5" font-weight="700" text-anchor="middle">rag_outbox + 触发器</text>
+        <text x="170" y="217" fill="#cbd5e1" font-size="8.1" text-anchor="middle">同事务合并 batch_id 并递增 revision</text>
+        <text x="170" y="235" fill="#94a3b8" font-size="7.9" text-anchor="middle">失败 3–300s 退避 · 重启后自动续跑</text>
+
+        <!-- PG 3: Online Verification -->
+        <rect x="44" y="278" width="252" height="106" rx="8" fill="#0f172a"/>
+        <rect x="44" y="278" width="252" height="106" rx="8" fill="rgba(136, 19, 55, 0.32)" stroke="#fb7185" stroke-width="1.4"/>
+        <text x="170" y="300" fill="#fda4af" font-size="10.5" font-weight="700" text-anchor="middle">在线证据强核验 (防脏读)</text>
+        <text x="170" y="320" fill="#cbd5e1" font-size="8.1" text-anchor="middle">仅按命中的 Top K 商品 ID 查一次 PG</text>
+        <text x="170" y="338" fill="#cbd5e1" font-size="8.1" text-anchor="middle">比对实时哈希 vs 索引 payload.version</text>
+        <text x="170" y="358" fill="#fb7185" font-size="8" font-weight="600" text-anchor="middle">任一不一致直接返回 HTTP 409</text>
+
+        <!-- Middle 1: Go Admin -->
+        <rect x="374" y="68" width="402" height="96" rx="8" fill="#0f172a"/>
+        <rect x="374" y="68" width="402" height="96" rx="8" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="575" y="90" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">Go Admin (:8090) · 调度、锁与核验层</text>
+        <text x="388" y="110" fill="#fdba74" font-size="8.2">写路径：POST /api/rag/index (全量) + watchRAG 3s 轮询 (增量)</text>
+        <text x="388" y="128" fill="#67e8f9" font-size="8.2">读路径：POST /api/rag/compare 仅透传 {query, topK} → 核验命中哈希</text>
+        <text x="388" y="146" fill="#94a3b8" font-size="8">观测与互斥：GET /api/rag/index · 进程槽位 + PG 咨询锁 72199031</text>
+
+        <!-- Middle 2: FastAPI BGE Service -->
+        <rect x="374" y="214" width="402" height="170" rx="8" fill="#0f172a"/>
+        <rect x="374" y="214" width="402" height="170" rx="8" fill="rgba(6, 78, 59, 0.35)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="575" y="236" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">FastAPI 常驻服务 (:8000 · BGE-small-zh-v1.5)</text>
+        <text x="388" y="258" fill="#fdba74" font-size="8.3" font-weight="600">/index &amp; /sync (HybridIndex.publish)：</text>
+        <text x="388" y="275" fill="#cbd5e1" font-size="8">• 复用已有文本的 512d dense 向量，仅编码缺失文本 (batch=32)</text>
+        <text x="388" y="291" fill="#cbd5e1" font-size="8">• 预计算全库 BM25 词表 (vocab) 与稀疏向量，写入新 generation</text>
+        <text x="388" y="307" fill="#cbd5e1" font-size="8">• 全部落盘后原子更新 id=0 Manifest，再删除旧 generation 衍生点</text>
+        <text x="388" y="330" fill="#67e8f9" font-size="8.3" font-weight="600">/search (HybridIndex.search)：</text>
+        <text x="388" y="347" fill="#cbd5e1" font-size="8">• 问题加检索指令编码；分词按 vocab 转稀疏查询向量</text>
+        <text x="388" y="363" fill="#cbd5e1" font-size="8">• 双路分组召回各 Top 50 商品 → RRF (k=60) 融合输出 Top K</text>
+
+        <!-- Right 1: Qdrant Collection homepilot_hybrid_v1 -->
+        <rect x="858" y="68" width="418" height="252" rx="8" fill="#0f172a"/>
+        <rect x="858" y="68" width="418" height="252" rx="8" fill="rgba(124, 45, 18, 0.28)" stroke="#fb923c" stroke-width="1.6"/>
+        <rect x="858" y="68" width="418" height="26" rx="8" fill="rgba(154, 52, 18, 0.72)"/>
+        <text x="872" y="85" fill="#ffffff" font-size="11" font-weight="700">Collection: homepilot_hybrid_v1 ★ 当前线上</text>
+
+        <!-- Inside: Point id=0 Manifest -->
+        <rect x="874" y="106" width="386" height="82" rx="6" fill="#0f172a" stroke="#fbbf24" stroke-width="1.2"/>
+        <text x="886" y="124" fill="#fbbf24" font-size="9.2" font-weight="700">Point id = 0  (Active Manifest · 原子切代指针)</text>
+        <text x="886" y="142" fill="#cbd5e1" font-size="8.1">vector: {} (空向量，通过 HasIdCondition 排除在检索之外)</text>
+        <text x="886" y="158" fill="#cbd5e1" font-size="8.1">payload: revision (模型指纹) · generation (世代哈希) · vocab</text>
+        <text x="886" y="174" fill="#94a3b8" font-size="8">stats (snapshot/count/chunks/vectors/model) · versions {id: sha256}</text>
+
+        <!-- Inside: Chunk Points -->
+        <rect x="874" y="200" width="386" height="106" rx="6" fill="#0f172a" stroke="#22d3ee" stroke-width="1.2"/>
+        <text x="886" y="218" fill="#67e8f9" font-size="9.2" font-weight="700">Chunk Points  (id = uuid5(generation + ":" + pos))</text>
+        <text x="886" y="236" fill="#a78bfa" font-size="8.2">dense : VectorParams(size=512, distance=COSINE)</text>
+        <text x="886" y="252" fill="#34d399" font-size="8.2">bm25  : SparseVector(indices=[vocab[t]], values=[BM25 权重])</text>
+        <text x="886" y="270" fill="#cbd5e1" font-size="8">payload: product (group_by 键) · generation (过滤键) · position</text>
+        <text x="886" y="286" fill="#94a3b8" font-size="8">version (商品证据 SHA-256) · doc (name/text/url/member/alias)</text>
+
+        <!-- Right 2: Legacy Collection homepilot_bge_512 -->
+        <rect x="858" y="334" width="418" height="54" rx="8" fill="#0f172a"/>
+        <rect x="858" y="334" width="418" height="54" rx="8" fill="rgba(30, 41, 59, 0.45)" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4,3"/>
+        <text x="872" y="354" fill="#cbd5e1" font-size="9.5" font-weight="600">Collection: homepilot_bge_512 (旧版纯稠密缓存 · 保留参考)</text>
+        <text x="872" y="373" fill="#94a3b8" font-size="8">仅存 512d Cosine 向量，无 payload；用于离线精度对照及首次建库时迁移复用向量</text>
+
+        <!-- Bottom Legend (Outside all boundaries) -->
+        <rect x="24" y="422" width="1272" height="52" rx="8" fill="rgba(15, 23, 42, 0.85)" stroke="#1e293b" stroke-width="1"/>
+        <text x="44" y="443" fill="#f8fafc" font-size="9.5" font-weight="600">数据流图例：</text>
+        <line x1="126" y1="439" x2="158" y2="439" stroke="#fb923c" stroke-width="1.8" marker-end="url(#q-arrow-orange)"/>
+        <text x="166" y="443" fill="#fdba74" font-size="8.6">索引构建与增量同步流 (写路径)</text>
+
+        <line x1="364" y1="439" x2="396" y2="439" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#q-arrow-cyan)"/>
+        <text x="404" y="443" fill="#67e8f9" font-size="8.6">在线只读检索流 (读路径)</text>
+
+        <line x1="564" y1="439" x2="596" y2="439" stroke="#fb7185" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#q-arrow-rose)"/>
+        <text x="604" y="443" fill="#fda4af" font-size="8.6">命中商品证据强核验 (不一致返 409)</text>
+
+        <text x="44" y="463" fill="#64748b" font-size="8.4">注：Qdrant 集合完全可重建，不是业务真源；所有线上检索结果均以 PostgreSQL 实时审核状态与证据哈希为准。</text>
       </svg>
     </div>
 
@@ -735,45 +928,45 @@
       <div class="card">
         <div class="card-header">
           <div class="card-dot cyan"></div>
-          <h3>五层身份隔离与全版本快照</h3>
+          <h3>PostgreSQL · 事实真源与全版本隔离</h3>
         </div>
         <ul>
-          <li>区分 <code>model_id</code>（商品型号）、<code>variant_id</code>（可售规格）、<code>spec_urn</code>（接口型号）、<code>siid+kind+iid</code>（多通道成员）与会话内 <code>instanceId</code>（家庭实物，不入公共库）。</li>
-          <li>除 <code>collection_items</code> 与 <code>catalog_versions</code> 外，其余 10 张表主键均以 <code>release_id</code> 开头，所有外键携带版本号，彻底杜绝跨版本拼接。</li>
-          <li>通过 <code>catalog_versions.parent_id</code> 形成版本链，支持历史重放与证据撤销时的完整重算。</li>
+          <li><strong>13 张表</strong>：12 张目录表（<code>001_catalog.sql</code>）+ 1 张事务同步队列 <code>rag_outbox</code>（<code>002_rag_outbox.sql</code>）。</li>
+          <li>区分 <code>model_id</code>、<code>variant_id</code>、<code>spec_urn</code>、<code>siid+kind+iid</code> 与会话内 <code>instanceId</code>（家庭实物不入公共库）。</li>
+          <li>除 <code>collection_items</code>、<code>catalog_versions</code> 与 <code>rag_outbox</code> 外，其余 10 张快照表主键与外键均携带 <code>release_id</code>，严格禁止跨版本拼接。</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <div class="card-dot rose"></div>
-          <h3>关键数据完整性与防呆约束</h3>
+          <div class="card-dot violet"></div>
+          <h3>Neo4j 2026.11.0 · Cypher 25 图投影</h3>
         </div>
         <ul>
-          <li><code>catalog_one_current_version</code>：部分唯一索引保证全库至多只有 1 个 <code>is_current = true</code> 的生效版本。</li>
-          <li><code>catalog_device_retail_identity</code>：对 <code>(V, brand, region, retail_model, coalesce(hardware_revision, '?'))</code> 强制去重，防空值绕过。</li>
-          <li><code>catalog_one_reference_price</code>：每版每规格至多 1 条参考价；金额用 <code>bigint</code> 分且允许 0 元。</li>
-          <li><code>device_relations</code> 强制 <code>verdict ∈ {'supports','denies'}</code> 且 <code>cardinality(evidence_ids) &gt; 0</code>，支持与明确否认并存不覆盖。</li>
+          <li>通过 <code>001_graph_type.cypher</code> 声明 <strong>6 类节点、6 类关系</strong>的强类型约束，所有节点键均以 <code>version</code> 开头。</li>
+          <li>当前已同步写入 <code>:OF_BRAND</code>、<code>:DECLARES</code>、<code>:CITES</code>。</li>
+          <li>图类型已预留 <code>:SUPPORTS_PROTOCOL</code>、<code>:SUPPORTS_PLATFORM</code>、<code>:PAIRS_WITH</code>（待接入数据）。</li>
+          <li>价格、家庭实物与 <code>GATEWAY_HINT</code> 不入图；图服务不可用时回查 PostgreSQL，不影响生效快照。</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <div class="card-dot emerald"></div>
-          <h3>PG → Neo4j 双库协同发布流</h3>
+          <div class="card-dot orange"></div>
+          <h3>Qdrant v1.21.0 · 读写分离混合索引</h3>
         </div>
         <ul>
-          <li><strong>Step 1 采集审核</strong>：原始数据按批次进入 <code>collection_items</code>，按条人工/规则审核，原始记录永不覆盖。</li>
-          <li><strong>Step 2 PG 事务发布</strong>：串行锁定 <code>catalog_versions</code>，写入新版快照并切换 <code>is_current</code>，此时 <code>graph_status = 'pending'</code>。</li>
-          <li><strong>Step 3 图投影验收</strong>：幂等构建同版本 Neo4j 子图，核对节点/关系/证据数量后置为 <code>ready</code>；读请求只使用同版本且 <code>ready</code> 的图。</li>
+          <li><code>homepilot_hybrid_v1</code> 同库存储 512d <code>dense</code> 与 <code>bm25</code> 稀疏向量，并通过 <code>id=0</code> Manifest 实现原子世代切换。</li>
+          <li>审核变更经触发器写入 <code>rag_outbox</code>，Go Worker 每 3 秒增量同步并复用已有稠密向量，失败 3--300 秒指数退避。</li>
+          <li>在线搜索零全量取数，仅在返回前按命中 Top K ID 回查 PostgreSQL 核验 SHA-256，过期直接返回 <code>409</code>。</li>
         </ul>
       </div>
     </div>
 
-    <!-- Section 3: Collapsible Table Dictionary -->
+    <!-- Section 4: Collapsible Table Dictionary -->
     <div class="section-title">
-      <h2>3. 表结构速查字典 (点击展开字段与约束)</h2>
-      <span>严格对应 db/migrations/001_catalog.sql</span>
+      <h2>4. PostgreSQL 表结构速查字典 (13 表 · 点击展开字段与约束)</h2>
+      <span>严格对应 db/migrations/001_catalog.sql 与 002_rag_outbox.sql</span>
     </div>
 
     <div class="dict-grid">
@@ -781,10 +974,10 @@
       <details class="table-dict">
         <summary>
           <span>catalog.collection_items</span>
-          <span class="dict-tag cyan">采集区</span>
+          <span class="dict-tag cyan">采集审核区</span>
         </summary>
         <div class="dict-body">
-          <p>每个可独立审核的原始条目一行，内容变更另开批次。</p>
+          <p>每个可独立审核的原始条目一行，内容变更另开批次；绑定触发器 <code>rag_changed</code>。</p>
           <table class="dict-cols">
             <tr><th>字段</th><th>类型</th><th>约束 / 说明</th></tr>
             <tr><td class="col-pk">batch_id, item_key</td><td class="col-type">text</td><td>复合主键</td></tr>
@@ -797,7 +990,26 @@
         </div>
       </details>
 
-      <!-- 2 -->
+      <!-- 2 (NEW) -->
+      <details class="table-dict" open>
+        <summary>
+          <span>catalog.rag_outbox ★ NEW</span>
+          <span class="dict-tag orange">RAG 同步队列</span>
+        </summary>
+        <div class="dict-body">
+          <p>事务型检索同步队列（<code>002_rag_outbox.sql</code>），由 <code>collection_items</code> 的 <code>rag_changed</code> 触发器在同事务内写入。</p>
+          <table class="dict-cols">
+            <tr><th>字段</th><th>类型</th><th>约束 / 说明</th></tr>
+            <tr><td class="col-pk">batch_id</td><td class="col-type">text</td><td>主键；同批次冲突合并排队</td></tr>
+            <tr><td>revision</td><td class="col-type">bigint</td><td>默认 1，冲突更新时自增，防旧任务覆盖确认</td></tr>
+            <tr><td>queued_at, processed_at</td><td class="col-type">timestamptz</td><td>入队时间与同步完成时间</td></tr>
+            <tr><td>attempts, retry_at</td><td class="col-type">integer, timestamptz</td><td>重试次数与下次重试时间（3--300s 退避）</td></tr>
+            <tr><td>last_status, duration_ms</td><td class="col-type">integer</td><td>最近 HTTP 状态码与同步耗时</td></tr>
+          </table>
+        </div>
+      </details>
+
+      <!-- 3 -->
       <details class="table-dict">
         <summary>
           <span>catalog.catalog_versions</span>
@@ -817,7 +1029,7 @@
         </div>
       </details>
 
-      <!-- 3 -->
+      <!-- 4 -->
       <details class="table-dict">
         <summary>
           <span>catalog.evidence</span>
@@ -836,7 +1048,7 @@
         </div>
       </details>
 
-      <!-- 4 -->
+      <!-- 5 -->
       <details class="table-dict">
         <summary>
           <span>catalog.devices</span>
@@ -857,7 +1069,7 @@
         </div>
       </details>
 
-      <!-- 5 -->
+      <!-- 6 -->
       <details class="table-dict">
         <summary>
           <span>catalog.device_identifiers</span>
@@ -875,7 +1087,7 @@
         </div>
       </details>
 
-      <!-- 6 -->
+      <!-- 7 -->
       <details class="table-dict">
         <summary>
           <span>catalog.protocols</span>
@@ -893,7 +1105,7 @@
         </div>
       </details>
 
-      <!-- 7 -->
+      <!-- 8 -->
       <details class="table-dict">
         <summary>
           <span>catalog.device_protocols</span>
@@ -910,7 +1122,7 @@
         </div>
       </details>
 
-      <!-- 8 -->
+      <!-- 9 -->
       <details class="table-dict">
         <summary>
           <span>catalog.device_capabilities</span>
@@ -928,7 +1140,7 @@
         </div>
       </details>
 
-      <!-- 9 -->
+      <!-- 10 -->
       <details class="table-dict">
         <summary>
           <span>catalog.platforms</span>
@@ -945,7 +1157,7 @@
         </div>
       </details>
 
-      <!-- 10 -->
+      <!-- 11 -->
       <details class="table-dict">
         <summary>
           <span>catalog.device_relations</span>
@@ -966,7 +1178,7 @@
         </div>
       </details>
 
-      <!-- 11 -->
+      <!-- 12 -->
       <details class="table-dict">
         <summary>
           <span>catalog.relation_evidence</span>
@@ -983,7 +1195,7 @@
         </div>
       </details>
 
-      <!-- 12 -->
+      <!-- 13 -->
       <details class="table-dict">
         <summary>
           <span>catalog.device_prices</span>
@@ -1005,7 +1217,7 @@
 
     <!-- Footer -->
     <p class="footer">
-      HomePilot Catalog Data Model • PostgreSQL 17 (001_catalog.sql) + Neo4j 5.26 Projection • Standalone HTML+SVG
+      HomePilot Tri-Store Data Architecture • PostgreSQL 17 (001 + 002) · Neo4j 2026.11.0 (Cypher 25) · Qdrant v1.21.0 (Hybrid) • Standalone HTML+SVG
     </p>
   </div>
 </body>
