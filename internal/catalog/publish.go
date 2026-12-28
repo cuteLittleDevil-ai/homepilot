@@ -10,12 +10,12 @@ import (
 )
 
 type Preview struct {
-	Parent                         int64
-	Devices, Capabilities, Waiting int
-	Token                          string
-	Changed, Conflict              bool
-	technical                      []Ref
-	miotDevices, shopDevices       int
+	Parent                              int64
+	Devices, Capabilities, Waiting      int
+	Token                               string
+	Changed, Conflict                   bool
+	technical                           []Ref
+	miotDevices, shopDevices, priceRows int
 }
 
 type reader interface {
@@ -34,6 +34,10 @@ const eligible = `with eligible as (
  select p.batch_id from catalog.collection_items p
  where p.item_kind='shop_product' and p.review_status='approved' and p.payload->>'Confirmed'='true'
  and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link')
+), linked_shop as (
+ select l.batch_id from catalog.collection_items l
+ where l.item_kind='shop_link' and l.review_status='approved'
+ and l.payload->>'Batch' in (select batch_id from eligible)
 ), facts as (
  select i.* from catalog.collection_items i join eligible using(batch_id)
  where (item_kind in ('device','binding') and review_status='approved')
@@ -42,6 +46,10 @@ const eligible = `with eligible as (
  union all
  select p.* from catalog.collection_items p join standalone_shop using(batch_id)
  where p.item_kind='shop_product'
+ union all
+ select q.* from catalog.collection_items q
+ where q.item_kind='price_quote' and q.review_status='approved' and q.payload->>'PriceFen' is not null
+ and (q.batch_id in (select batch_id from standalone_shop) or q.batch_id in (select batch_id from linked_shop))
 ) `
 
 func Plan(ctx context.Context, db reader) (p Preview, err error) {
@@ -55,6 +63,7 @@ func Plan(ctx context.Context, db reader) (p Preview, err error) {
  count(*) filter(where item_kind in ('device','shop_product')),
  count(*) filter(where item_kind='device'),
  count(*) filter(where item_kind='shop_product'),
+ count(*) filter(where item_kind='price_quote'),
  count(*) filter(where item_kind='capability'),
  (select count(*) from catalog.collection_items where item_kind='device' and review_status='approved')-count(*) filter(where item_kind='device'),
  encode(sha256(convert_to(coalesce(string_agg(to_jsonb(f)::text,'|' order by batch_id,item_key),'') || '/' || (select id from current_version),'UTF8')),'hex'),
@@ -62,7 +71,7 @@ func Plan(ctx context.Context, db reader) (p Preview, err error) {
  exists(select * from previous except select batch_id,item_key from facts)
  or exists(select 1 from facts where item_kind in ('binding','shop_product') and coalesce(payload->>'SKU','')<>'' group by lower(payload->>'Brand'),lower(payload->>'SKU') having count(*)>1)
  or exists(select 1 from facts where item_kind='device' group by item_key having count(*)>1)
- from facts f`, p.technical).Scan(&p.Parent, &p.Devices, &p.miotDevices, &p.shopDevices, &p.Capabilities, &p.Waiting, &p.Token, &p.Changed, &p.Conflict)
+ from facts f`, p.technical).Scan(&p.Parent, &p.Devices, &p.miotDevices, &p.shopDevices, &p.priceRows, &p.Capabilities, &p.Waiting, &p.Token, &p.Changed, &p.Conflict)
 	return
 }
 
@@ -96,7 +105,7 @@ func Publish(ctx context.Context, db *pgxpool.Pool, token, note string) (int64, 
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() != int64(2*p.miotDevices+p.shopDevices+p.Capabilities) {
+		if tag.RowsAffected() != int64(2*p.miotDevices+p.shopDevices+p.Capabilities+p.priceRows) {
 			return ErrPublish
 		}
 		for _, step := range []struct {
@@ -133,12 +142,22 @@ func Publish(ctx context.Context, db *pgxpool.Pool, token, note string) (int64, 
 				return ErrPublish
 			}
 		}
-		if _, err = tx.Exec(ctx, `insert into catalog.device_prices(release_id,price_id,variant_id,amount_fen,currency,channel,observed_at,is_reference,evidence_id)
-   select $1,e.batch_id||'/ref',e.batch_id,(i.payload->>'PriceFen')::bigint,'CNY',
-   case when e.source_kind='shop_product' then 'mi-shop' else 'reviewed' end,
-   i.captured_at,true,e.evidence_id
+		if _, err = tx.Exec(ctx, `with all_prices as (
+   select e.batch_id variant_id,e.batch_id||'/ref' price_id,(i.payload->>'PriceFen')::bigint amount_fen,
+   case when e.source_kind='shop_product' then 'mi-shop' else 'reviewed' end channel,i.captured_at observed_at,e.evidence_id
    from catalog.evidence e join catalog.collection_items i using(batch_id,item_key)
-   where e.release_id=$1 and e.source_kind in ('binding','shop_product') and i.payload->>'PriceFen' is not null`, id); err != nil {
+   where e.release_id=$1 and e.source_kind in ('binding','shop_product') and i.payload->>'PriceFen' is not null
+   union all
+   select coalesce(l.payload->>'Batch',e.batch_id) variant_id,e.evidence_id price_id,(q.payload->>'PriceFen')::bigint amount_fen,
+   'mi-shop' channel,q.captured_at observed_at,e.evidence_id
+   from catalog.evidence e join catalog.collection_items q using(batch_id,item_key)
+   left join catalog.collection_items l on l.batch_id=e.batch_id and l.item_kind='shop_link' and l.review_status='approved'
+   where e.release_id=$1 and e.source_kind='price_quote' and q.payload->>'PriceFen' is not null
+   ), ranked as (
+   select *, row_number() over (partition by variant_id order by observed_at desc, price_id desc) rn from all_prices
+   )
+   insert into catalog.device_prices(release_id,price_id,variant_id,amount_fen,currency,channel,observed_at,is_reference,evidence_id)
+   select $1,price_id,variant_id,amount_fen,'CNY',channel,observed_at,rn=1,evidence_id from ranked`, id); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, "update catalog.catalog_versions set is_current=false where is_current"); err != nil {

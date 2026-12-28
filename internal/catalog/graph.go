@@ -74,11 +74,11 @@ func Sync(ctx context.Context, db *pgxpool.Pool, version int64) (GraphCounts, er
     service_code||'.'||member_kind||'.'||member_code code,access,c.evidence_id evidence
     from catalog.device_capabilities c join catalog.device_identifiers i using(release_id,spec_urn)
     where c.release_id=$1 and i.namespace='miot')t),
-   (select json_agg(t) from (select batch_id id,evidence_id evidence,url,source_kind kind,locator from catalog.evidence where release_id=$1)t),
+   (select json_agg(t) from (select batch_id id,evidence_id evidence,url,source_kind kind,locator from catalog.evidence where release_id=$1 and source_kind<>'price_quote')t),
    (select count(*) from catalog.devices where release_id=$1),
    (select count(distinct brand) from catalog.devices where release_id=$1),
    (select count(distinct (service_code,member_kind,member_code)) from catalog.device_capabilities where release_id=$1),
-   (select count(*) from catalog.evidence where release_id=$1),
+   (select count(*) from catalog.evidence where release_id=$1 and source_kind<>'price_quote'),
    (select count(*) from catalog.device_capabilities where release_id=$1)`, id).Scan(&models, &edges, &sources, &result.Models, &result.Brands, &result.Capabilities, &result.Evidence, &result.Declarations)
 		if err != nil {
 			return err

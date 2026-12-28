@@ -2,9 +2,11 @@ package main
 
 import (
 	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
+	"github.com/cuteLittleDevil-ai/homepilot/internal/community"
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 func bad(c *gin.Context, message string) { c.JSON(http.StatusBadRequest, gin.H{"error": message}) }
@@ -13,10 +15,30 @@ func (s server) items(c *gin.Context) {
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
 	kind, status := c.DefaultQuery("kind", "device"), c.Query("status")
 	queue := c.Query("queue")
+	onlyCommunity := c.Query("community")
 	validQueue := queue == "" || (kind == "device" && (queue == "products" || queue == "review" || queue == "ready" || queue == "missing"))
-	if !validQueue || err != nil || page < 1 || page > 100000 || (kind != "device" && kind != "capability") || len(c.Query("q")) > 180 {
+	validCommunity := onlyCommunity == "" || (onlyCommunity == "1" && (queue == "ready" || queue == "missing"))
+	if !validQueue || !validCommunity || err != nil || page < 1 || page > 100000 || (kind != "device" && kind != "capability") || len(c.Query("q")) > 180 {
 		bad(c, "无效的筛选条件")
 		return
+	}
+	communityModels := []string{}
+	if onlyCommunity == "1" {
+		idx, err := community.LoadGateway3(community.DefaultGateway3Path)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		seen := map[string]bool{}
+		for _, e := range idx.Entries {
+			for _, m := range e.Models {
+				k := strings.ToLower(m)
+				if !seen[k] {
+					seen[k] = true
+					communityModels = append(communityModels, k)
+				}
+			}
+		}
 	}
 	s.query(c, `WITH counts AS (select batch_id,count(*) n from catalog.collection_items where item_kind='capability' group by 1),
  scoped AS (
@@ -39,11 +61,12 @@ func (s server) items(c *gin.Context) {
  ), filtered as (
  select * from scoped where ($2='' or status=$2)
  and ($3='' or strpos(lower(concat_ws(' ',model,key,batch,member->>'type',binding->>'Brand',binding->>'Name',binding->>'SKU',binding->>'Protocols')),lower($3))>0)
- and ($4='' or category=$4))
+ and ($4='' or category=$4)
+ and (not $7::bool or lower(model)=any($8::text[])))
  select json_build_object('total',(select count(*) from filtered),
  'items',coalesce((select json_agg(t) from (select * from filtered order by capabilities desc,model,version desc,key,batch limit 15 offset $5)t),'[]'),
  'categories',(select json_agg(distinct category order by category) from scoped))`,
-		kind, status, c.Query("q"), c.Query("category"), (page-1)*15, queue)
+		kind, status, c.Query("q"), c.Query("category"), (page-1)*15, queue, onlyCommunity == "1", communityModels)
 }
 
 func (s server) detail(c *gin.Context) {

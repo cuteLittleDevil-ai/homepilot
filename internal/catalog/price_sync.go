@@ -1,0 +1,170 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/cuteLittleDevil-ai/homepilot/internal/mishop"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type PriceQuote struct {
+	GoodsID        int64  `json:"GoodsID"`
+	PriceFen       *int64 `json:"PriceFen,omitempty"`
+	MarketPriceFen *int64 `json:"MarketPriceFen,omitempty"`
+	PrevPriceFen   *int64 `json:"PrevPriceFen,omitempty"`
+	PriceURL       string `json:"PriceURL"`
+	OnSale         *bool  `json:"OnSale,omitempty"`
+	Stock          *bool  `json:"Stock,omitempty"`
+	Digest         string `json:"Digest"`
+}
+
+type PriceSyncReport struct {
+	Total          int `json:"total"`
+	NewProducts    int `json:"newProducts"`
+	Unchanged      int `json:"unchanged"`
+	PriceUpdated   int `json:"priceUpdated"`
+	PendingAnomaly int `json:"pendingAnomaly"`
+}
+
+// IsPriceAnomaly flags sharp drops (>50%), sharp spikes (>100%), or sudden missing prices.
+func IsPriceAnomaly(prev, next *int64) (bool, string) {
+	if prev != nil && next == nil {
+		return true, fmt.Sprintf("价格异常：原价 ¥%.2f 变为暂无报价，请人工核实", float64(*prev)/100)
+	}
+	if prev == nil || next == nil || *prev <= 0 {
+		return false, ""
+	}
+	if *next*2 < *prev {
+		return true, fmt.Sprintf("价格异常：由 ¥%.2f 骤降至 ¥%.2f（跌幅超 50%%），请人工核实", float64(*prev)/100, float64(*next)/100)
+	}
+	if *next > *prev*2 {
+		return true, fmt.Sprintf("价格异常：由 ¥%.2f 骤涨至 ¥%.2f（涨幅超 100%%），请人工核实", float64(*prev)/100, float64(*next)/100)
+	}
+	return false, ""
+}
+
+func sameInt64Ptr(a, b *int64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	return a != nil && b != nil && *a == *b
+}
+
+// SyncShopPrices compares a store snapshot against already admitted shop products:
+// new goods stay in the candidate queue; existing goods only append a price_quote
+// row when their price actually changes (with anomaly guardrails).
+func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) (PriceSyncReport, error) {
+	var report PriceSyncReport
+	report.Total = len(items)
+	if len(items) == 0 {
+		return report, nil
+	}
+
+	type tracked struct {
+		batch     string
+		lastPrice *int64
+	}
+	existing := map[int64]tracked{}
+	rows, err := db.Query(ctx, `select p.batch_id, (p.payload->'Quote'->>'goodsId')::bigint,
+ coalesce(
+  (select (q.payload->>'PriceFen')::bigint from catalog.collection_items q
+   where q.batch_id=p.batch_id and q.item_kind='price_quote' and q.review_status in ('approved','pending')
+   order by q.captured_at desc, q.item_key desc limit 1),
+  (p.payload->>'PriceFen')::bigint
+ )
+ from catalog.collection_items p
+ where p.item_kind='shop_product' and p.review_status='approved'`)
+	if err != nil {
+		return report, err
+	}
+	for rows.Next() {
+		var batch string
+		var goodsID int64
+		var lastPrice *int64
+		if err := rows.Scan(&batch, &goodsID, &lastPrice); err != nil {
+			rows.Close()
+			return report, err
+		}
+		existing[goodsID] = tracked{batch: batch, lastPrice: lastPrice}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return report, err
+	}
+	rows.Close()
+
+	for _, item := range items {
+		if item.GoodsID <= 0 || item.Digest == "" || item.Captured.IsZero() || !validSource(item.URL) {
+			continue
+		}
+		cur, ok := existing[item.GoodsID]
+		if !ok {
+			report.NewProducts++
+			continue
+		}
+		if sameInt64Ptr(cur.lastPrice, item.Price) {
+			report.Unchanged++
+			continue
+		}
+		anomaly, reason := IsPriceAnomaly(cur.lastPrice, item.Price)
+		status := "approved"
+		note := "每日报价同步：价格变化已自动记录"
+		if anomaly {
+			status = "pending"
+			note = reason
+		}
+		quote := PriceQuote{
+			GoodsID:        item.GoodsID,
+			PriceFen:       item.Price,
+			MarketPriceFen: item.MarketPrice,
+			PrevPriceFen:   cur.lastPrice,
+			PriceURL:       item.URL,
+			OnSale:         item.OnSale,
+			Stock:          item.Stock,
+			Digest:         item.Digest,
+		}
+		data, err := json.Marshal(quote)
+		if err != nil {
+			return report, err
+		}
+		shortDigest := item.Digest
+		if len(shortDigest) > 12 {
+			shortDigest = shortDigest[:12]
+		}
+		key := "price/" + item.Captured.UTC().Format("20060102T150405Z") + "/" + shortDigest
+		tag, err := db.Exec(ctx, `insert into catalog.collection_items
+ (batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,reviewed_at,review_note,content_hash)
+ values($1,$2,'price_quote',$3,$4,$5,$6,case when $6='approved' then now() else null end,$7,$8)
+ on conflict (batch_id,item_key) do nothing`,
+			cur.batch, key, data, item.URL, item.Captured, status, note, hash(data))
+		if err != nil {
+			return report, fmt.Errorf("sync goods %s: %w", strconv.FormatInt(item.GoodsID, 10), err)
+		}
+		if tag.RowsAffected() == 0 {
+			report.Unchanged++
+			continue
+		}
+		// Update in-memory lastPrice so duplicate items in one snapshot don't double-insert.
+		existing[item.GoodsID] = tracked{batch: cur.batch, lastPrice: item.Price}
+		if anomaly {
+			report.PendingAnomaly++
+		} else {
+			report.PriceUpdated++
+		}
+	}
+	return report, nil
+}
+
+type PricePoint struct {
+	PriceFen   *int64    `json:"priceFen"`
+	PrevFen    *int64    `json:"prevFen,omitempty"`
+	ObservedAt time.Time `json:"observedAt"`
+	Status     string    `json:"status"`
+	Kind       string    `json:"kind"`
+	Note       string    `json:"note,omitempty"`
+	URL        string    `json:"url"`
+}

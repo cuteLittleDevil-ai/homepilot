@@ -1,9 +1,9 @@
 import {Review} from './Review'
 import {useState} from 'react'
-import {Alert,Button,Drawer,Empty,Input,Select,Spin,Table,Tag} from 'antd'
+import {Alert,App,Button,Drawer,Empty,Input,Select,Spin,Table,Tag} from 'antd'
 import {SearchOutlined} from '@ant-design/icons'
 import {categoryName} from './categories'
-import {date,fmt,useData} from './api'
+import {api,date,fmt,useData} from './api'
 
 export type Item={
   sha256:string,
@@ -36,8 +36,17 @@ function Hints({item}:{item:Item}){
 }
 
 export function MiShop({rev,onAdmit}:{rev:number,onAdmit?:()=>void}){
+ const {message}=App.useApp()
  const {data,error}=useData<Snapshot>('mi-shop',rev)
- const [q,search]=useState(''),[category,select]=useState(''),[row,show]=useState<Item>()
+ const [q,search]=useState(''),[category,select]=useState(''),[row,show]=useState<Item>(),[syncing,setSyncing]=useState(false)
+ const syncPrices=async()=>{
+  setSyncing(true)
+  try{
+   const r=await api<{total:number,newProducts:number,unchanged:number,priceUpdated:number,pendingAnomaly:number}>('mi-shop/sync-prices',{})
+   message.success(`价格同步完成：变动 ${r.priceUpdated} 条，异常待核 ${r.pendingAnomaly} 条，未变 ${r.unchanged} 条，新商品 ${r.newProducts} 条`)
+   onAdmit?.()
+  }catch(e){message.error((e as Error).message)}finally{setSyncing(false)}
+ }
  if(error)return <Alert type="error" title={error}/>
  if(!data)return <Spin/>
  if(!data.items?.length)return <section className="panel"><Empty description="暂无商城报价。请在项目根目录执行 make collect-mi 后刷新。"/></section>
@@ -48,6 +57,7 @@ export function MiShop({rev,onAdmit}:{rev:number,onAdmit?:()=>void}){
   <div className="toolbar">
    <Input allowClear prefix={<SearchOutlined/>} placeholder="搜索商品名称或商城编号" value={q} onChange={e=>search(e.target.value)}/>
    <Select value={category} onChange={select} options={['',...categories].map(value=>({value,label:value?categoryName(value):'全部品类'}))}/>
+   <Button loading={syncing} onClick={syncPrices}>同步价格变化</Button>
    <small>共 {fmt(items.length)} 个规格 · {data.capturedAt&&date(data.capturedAt)}</small>
   </div>
   <Table<Item> rowKey="goodsId" dataSource={items} scroll={{x:810}} pagination={{pageSize:12,showSizeChanger:false}} columns={[

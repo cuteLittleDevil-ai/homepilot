@@ -65,3 +65,39 @@ func (s server) admitShop(c *gin.Context) {
 	}
 	reviewResult(c, catalog.ErrConflict, 0)
 }
+
+func (s server) syncShopPrices(c *gin.Context) {
+	snapshot, err := readShop()
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	report, err := catalog.SyncShopPrices(c.Request.Context(), s.db, snapshot.Items)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(200, report)
+}
+
+func (s server) priceHistory(c *gin.Context) {
+	batch := c.Param("batch")
+	s.query(c, `with target as (
+ select $1::text batch_id
+ union
+ select l.batch_id from catalog.collection_items l
+ where l.item_kind='shop_link' and l.review_status='approved' and l.payload->>'Batch'=$1
+), points as (
+ select (i.payload->>'PriceFen')::bigint price_fen, null::bigint prev_fen, i.captured_at observed_at,
+  i.review_status status, i.item_kind kind, i.review_note note, i.source_url url
+ from catalog.collection_items i join target using(batch_id)
+ where i.item_kind in ('shop_product','binding') and i.review_status='approved' and i.payload->>'PriceFen' is not null
+ union all
+ select (q.payload->>'PriceFen')::bigint, (q.payload->>'PrevPriceFen')::bigint, q.captured_at,
+  q.review_status, q.item_kind, q.review_note, q.source_url
+ from catalog.collection_items q join target using(batch_id)
+ where q.item_kind='price_quote'
+)
+select coalesce(json_agg(json_build_object('priceFen',price_fen,'prevFen',prev_fen,'observedAt',observed_at,'status',status,'kind',kind,'note',note,'url',url) order by observed_at desc, kind desc),'[]')
+from points`, batch)
+}

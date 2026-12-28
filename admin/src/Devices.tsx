@@ -3,7 +3,7 @@ import type {TableColumnsType} from 'antd'
 import {categoryName} from './categories'
 import {TechnicalHints} from './TechnicalHints'
 import {Review} from './Review'
-import {Segmented,Alert,Button,Drawer,Input,Select,Spin,Table,Tabs,Tag,Empty} from 'antd'
+import {Segmented,Alert,Button,Checkbox,Drawer,Input,Select,Spin,Table,Tabs,Tag,Empty} from 'antd'
 import {SearchOutlined} from '@ant-design/icons'
 import {date,fmt,useData} from './api'
 
@@ -15,6 +15,7 @@ type Detail={hints:Record<string,string>,binding?:Product,device:Fact<{model:str
 type List={total:number,items:Row[],categories:string[]|null}
 type CommunityEntry={source:string,protocol?:string,brand:string,name:string,region?:string,skus:string[],models:string[],sourceUrl:string}
 type CommunityIndex={loaded:number,byModel:Record<string,CommunityEntry[]>}
+type PricePoint={priceFen:number|null,prevFen?:number|null,observedAt:string,status:string,kind:string,note?:string,url:string}
 const states:Record<string,string>={pending:'待审核',approved:'已通过',rejected:'已拒绝',revoked:'已撤销'}
 const kinds:Record<string,string>={property:'属性',action:'动作',event:'事件'}
 function statusTag(s:string){return <Tag color={({pending:'orange',approved:'green',rejected:'red'} as Record<string,string>)[s]}>{states[s]}</Tag>}
@@ -27,6 +28,26 @@ function Price({product}:{product?:Product|null}){
 }
 function Protocols({product}:{product?:Product|null}){
  return product?.Protocols?.length?<>{product.Protocols.map(x=><Tag color="cyan" key={x}>{x}</Tag>)}</>:<small>待核实</small>
+}
+function PriceHistory({batch,rev}:{batch:string,rev:number}){
+ const {data}=useData<PricePoint[]>('prices/'+encodeURIComponent(batch),rev)
+ if(!data?.length)return null
+ const yuan=(n:number)=>'¥'+Math.floor(n/100).toLocaleString('zh-CN')+'.'+String(n%100).padStart(2,'0')
+ return <div style={{marginTop:16}}>
+  <h4>价格历史（{data.length} 条）</h4>
+  <Table<PricePoint> size="small" pagination={false} rowKey={x=>x.observedAt+x.kind} dataSource={data} columns={[
+   {title:'报价',width:116,render:(_,x)=>x.priceFen==null?<small>暂无报价</small>:<b>{yuan(x.priceFen)}</b>},
+   {title:'变动',width:100,render:(_,x)=>{
+    if(x.priceFen==null||x.prevFen==null)return <small>{x.kind==='price_quote'?'—':'初始入库'}</small>
+    const diff=x.priceFen-x.prevFen
+    if(diff===0)return <small>无变化</small>
+    return <Tag color={diff<0?'green':'volcano'}>{diff>0?'+':''}{(diff/100).toFixed(2)}</Tag>
+   }},
+   {title:'状态',width:78,render:(_,x)=>statusTag(x.status)},
+   {title:'记录时间',render:(_,x)=><small>{date(x.observedAt)}</small>},
+   {title:'来源',width:64,render:(_,x)=><a href={x.url} target="_blank" rel="noreferrer">原页 ↗</a>},
+  ]}/>
+ </div>
 }
 function Facts({row,rev}:{row:Row,rev:number}){
  const {data,error}=useData<Detail>('detail/'+row.batch,rev)
@@ -41,6 +62,7 @@ function Facts({row,rev}:{row:Row,rev:number}){
  <p className="mono">{row.key}</p>
  <div className="row"><small>采集于 {date(d.captured_at)}</small><a href={d.source_url} target="_blank" rel="noreferrer">查看 MIoT 来源 ↗</a></div>
  {data.binding&&<p>{data.binding.Brand} · {data.binding.Name} · <a href={data.binding.URL} target="_blank" rel="noreferrer">{data.binding.SKU} ↗</a></p>}
+ {data.binding&&<PriceHistory batch={row.batch} rev={rev}/>}
  {d.review_note&&<p>审核记录　{d.review_note}</p>}
  <Tabs items={[
  {key:'summary',label:'采集概览',children:<TechnicalHints hints={data.hints} count={members.length}/>},
@@ -57,7 +79,7 @@ function Facts({row,rev}:{row:Row,rev:number}){
  </>
 }
 
-function ShopFacts({row}:{row:Row}){
+function ShopFacts({row,rev}:{row:Row,rev:number}){
  const b=row.binding!
  return <>
  <div className="row"><b>{categoryName(row.category)} · {b.Brand}</b>{statusTag(row.status)}</div>
@@ -68,16 +90,18 @@ function ShopFacts({row}:{row:Row}){
  <p>支持协议　<Protocols product={b}/>　{b.ProtocolURL&&<a href={b.ProtocolURL} target="_blank" rel="noreferrer">协议来源 ↗</a>}</p>
  <p>采集于 {date(row.captured)}</p>
  <Alert type="info" title="已审核入库，可直接参与发布。" description="如需补充 MIoT 接口明细，可按需在技术资料中关联此商品。"/>
- <p><Button href="#technical">去关联技术资料</Button></p>
+ <PriceHistory batch={row.batch} rev={rev}/>
+ <p style={{marginTop:12}}><Button href="#technical">去关联技术资料</Button></p>
  </>
 }
 
 export function Devices({rev,review=false,technical=false}:{rev:number,review?:boolean,technical?:boolean}){
  const [q,search]=useState(''),[category,filter]=useState(''),[status,setStatus]=useState('')
+ const [communityOnly,setCommunityOnly]=useState(false)
  const [page,go]=useState(1),[row,show]=useState<Row>()
  const [tab,change]=useState('ready'),[version,update]=useState(0)
  const queue=technical?tab:review?'review':'products'
- const params=new URLSearchParams({q,category,status,queue,page:String(page)})
+ const params=new URLSearchParams({q,category,status,queue,page:String(page),...(technical&&communityOnly?{community:'1'}:{})})
  const {data,error}=useData<List>('items?'+params,rev+version)
  const community=useData<CommunityIndex>(technical?'community/index':'',rev)
  const hitsOf=(model?:string)=>model?community.data?.byModel?.[model.toLowerCase()]||[]:[]
@@ -108,6 +132,7 @@ export function Devices({rev,review=false,technical=false}:{rev:number,review?:b
  {technical&&<Segmented value={tab} options={[{value:'ready',label:'有接口明细'},{value:'missing',label:'仅目录索引'}]} onChange={x=>{change(x);filter('');reset()}}/>}
  <Input allowClear prefix={<SearchOutlined/>} placeholder={technical?'搜索技术型号或规格 URN':'搜索商品名、型号或协议'} value={q} maxLength={160} onChange={e=>{search(e.target.value);reset()}}/>
  <Select showSearch={{optionFilterProp:'label'}} value={category} onChange={x=>{filter(x);reset()}} options={['',...data?.categories||[]].map(value=>({value,label:value?categoryName(value):'全部品类'}))}/>
+ {technical&&<Checkbox checked={communityOnly} onChange={e=>{setCommunityOnly(e.target.checked);reset()}}>只看社区命中</Checkbox>}
  {review&&<Button href="#technical">从技术资料关联商品</Button>}
  {review&&<Select value={status} onChange={x=>{setStatus(x);reset()}} options={Object.entries({'':'全部状态',...states}).map(([value,label])=>({value,label}))}/>}
  <small>{data?'共 '+fmt(data.total)+' 条':''}{technical&&community.data?.loaded?' · 社区对照表已加载 '+fmt(community.data.loaded)+' 条':''}</small></div>
@@ -117,6 +142,6 @@ export function Devices({rev,review=false,technical=false}:{rev:number,review?:b
  columns={columns}/>}
  <Drawer title={technical?'技术资料详情':'商品详情'} size={710} open={!!row} onClose={()=>show(undefined)}
  footer={(technical||review)&&row?.status==='pending'&&row.capabilities>0?<Review link={technical} rows={[row]} done={()=>{show(undefined);reset();update(v=>v+1)}}/>:null}>
- {row?.kind==='shop_product'?<ShopFacts row={row}/>:row&&<Facts row={row} rev={rev+version}/>}</Drawer>
+ {row?.kind==='shop_product'?<ShopFacts row={row} rev={rev+version}/>:row&&<Facts row={row} rev={rev+version}/>}</Drawer>
  </section>
 }
