@@ -5,14 +5,17 @@
 .rag-examples { margin-top: 14px; }
 .rag-examples button, .rag-source a { color: #09776d; font-size: 13px; }
 .rag-meta { font-size: 13px; gap: 12px; }
-.rag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.rag-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start; }
 .rag-panel article { border-top: 1px solid #e7edf3; margin-top: 17px; padding-top: 17px; }
 .rag-title { font-size: 15px; font-weight: 600; }
 .rag-title b { border-radius: 6px; background: #e7f6f4; color: #09776d; width: 23px; line-height: 23px; text-align: center; }
 .rag-score { margin: 10px 0 7px; font-size: 12px; color: #465c76; font-variant-numeric: tabular-nums; gap: 12px; }
 .rag-source { font-size: 13px; line-height: 1.7; color: #5b6f84; overflow-wrap: anywhere; }
 .rag-source a { margin-left: 8px; white-space: nowrap; }
-@media (max-width: 1030px) { .rag-grid { grid-template-columns: minmax(0, 1fr); } }
+.rag-edge { display: grid; gap: 4px; margin-top: 10px; border-left: 2px solid #38a59a; padding-left: 10px; font-size: 13px; overflow-wrap: anywhere; }
+.rag-edge small { color: #5b6f84; }
+.rag-edge a { color: #09776d; }
+@media (max-width: 1150px) { .rag-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 700px) {
   .rag-query { grid-template-columns: 1fr 1fr; }
   .rag-query > :first-child { grid-column: 1 / -1; }

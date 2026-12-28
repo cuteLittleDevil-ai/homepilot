@@ -1,0 +1,156 @@
+package catalog
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
+)
+
+// CapabilityPaths returns only cited declarations. A channel repeated on several
+// switches contributes once per capability code to the coverage score.
+func CapabilityPaths(ctx context.Context, version int64, snapshot string, codes, hybrid []string, limit int) ([]map[string]any, error) {
+	driver, err := graphDriver()
+	if err != nil {
+		return nil, err
+	}
+	defer driver.Close(ctx)
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: graphDatabase, AccessMode: neo4j.AccessModeRead})
+	defer session.Close(ctx)
+	return neo4j.ExecuteRead(ctx, session, func(tx neo4j.ManagedTransaction) ([]map[string]any, error) {
+		ready, err := tx.Run(ctx, `CYPHER 25 MATCH (e:Evidence {version:$v,kind:'rag-product',locator:$snapshot}) RETURN e LIMIT 1`, map[string]any{"v": version, "snapshot": snapshot})
+		if err != nil {
+			return nil, err
+		}
+		if !ready.Next(ctx) {
+			if ready.Err() != nil {
+				return nil, ready.Err()
+			}
+			return nil, ErrPreviewMissing
+		}
+		if _, err = ready.Consume(ctx); err != nil {
+			return nil, err
+		}
+		res, err := tx.Run(ctx, `CYPHER 25
+ MATCH (m:Model {version:$v})-[r:DECLARES {version:$v}]->(a:Capability {version:$v})
+ WHERE last(split(a.capabilityId,'.')) IN $codes
+ MATCH (m)-[:CITES {version:$v}]->(e:Evidence {version:$v,kind:'capability'})
+ WHERE e.evidenceId = r.evidenceId
+ MATCH (m)-[:CITES {version:$v}]->(p:Evidence {version:$v,kind:'rag-product',locator:$snapshot})
+ WITH m,p, last(split(a.capabilityId,'.')) AS code, a,r,e ORDER BY a.capabilityId,r.siid,r.iid
+ WITH m,p,code,head(collect({capability:a.capabilityId,key:e.locator,url:e.url})) AS edge
+ ORDER BY code
+ WITH m,p,collect(edge) AS edges,
+ head([i IN range(0,size($hybrid)-1) WHERE $hybrid[i]=m.variantId | i+1]) AS hybridRank
+ RETURN p.evidenceId AS digest,m.variantId AS id,m.name AS name,m.modelId AS model,edges,hybridRank
+ ORDER BY size(edges) DESC, hybridRank ASC, id ASC LIMIT $limit`, map[string]any{"v": version, "snapshot": snapshot, "codes": codes, "hybrid": hybrid, "limit": limit})
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]map[string]any, 0, limit)
+		for res.Next(ctx) {
+			rows = append(rows, res.Record().AsMap())
+		}
+		return rows, res.Err()
+	})
+}
+
+var ErrPreviewMissing = errors.New("preview snapshot not built")
+
+func PreviewVersion(snapshot string) (int64, error) {
+	if _, err := hex.DecodeString(snapshot); err != nil || len(snapshot) != 64 {
+		return 0, errors.New("invalid snapshot")
+	}
+	n, err := strconv.ParseInt(snapshot[:15], 16, 64)
+	if err != nil || n < 0 {
+		return 0, errors.New("invalid snapshot")
+	}
+	return -1000 - n, nil
+}
+
+// BuildRAGGraph writes only reviewed evidence from the same input sent to /index.
+func BuildRAGGraph(ctx context.Context, version int64, snapshot string, raw, hashes json.RawMessage) error {
+	v, err := PreviewVersion(snapshot)
+	if err != nil || v != version {
+		return errors.New("invalid preview version")
+	}
+	var products []struct {
+		ID, Model, Name, SKU, URL string
+		Members                   []struct{ Key, Code, Service, Kind, URL string }
+	}
+	var versions map[string]string
+	if json.Unmarshal(raw, &products) != nil || json.Unmarshal(hashes, &versions) != nil || len(products) == 0 {
+		return errors.New("invalid graph input")
+	}
+	rows := make([]map[string]any, 0, len(products))
+	edges := []map[string]any{}
+	for _, p := range products {
+		if versions[p.ID] == "" {
+			return errors.New("missing product version")
+		}
+		rows = append(rows, map[string]any{"id": p.ID, "model": p.Model, "name": p.Name, "sku": p.SKU, "url": p.URL, "digest": versions[p.ID]})
+		for _, m := range p.Members {
+			parts := strings.Split(m.Key, "/")
+			if len(parts) != 4 || parts[2] != m.Kind {
+				return errors.New("invalid declaration")
+			}
+			edges = append(edges, map[string]any{"id": p.ID, "key": m.Key, "url": m.URL, "code": m.Service + "." + m.Kind + "." + m.Code, "spec": parts[0], "siid": parts[1], "kind": m.Kind, "iid": parts[3]})
+		}
+	}
+	driver, err := graphDriver()
+	if err != nil {
+		return err
+	}
+	defer driver.Close(ctx)
+	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: graphDatabase})
+	defer session.Close(ctx)
+	_, err = neo4j.ExecuteWrite(ctx, session, func(tx neo4j.ManagedTransaction) (bool, error) {
+		check, err := tx.Run(ctx, `CYPHER 25 MATCH (n {version:$v}) RETURN count(n), count(CASE WHEN n:Evidence AND n.kind='rag-product' AND n.locator=$snapshot THEN 1 END)`, map[string]any{"v": v, "snapshot": snapshot})
+		if err != nil {
+			return false, err
+		}
+		record, err := check.Single(ctx)
+		if err != nil {
+			return false, err
+		}
+		if record.Values[0] != int64(0) {
+			if record.Values[1] == int64(len(rows)) {
+				return true, nil
+			}
+			return false, errors.New("preview version occupied")
+		}
+		for _, step := range []struct {
+			query string
+			data  []map[string]any
+		}{
+			{`UNWIND $rows AS x
+ CREATE (m:Model {version:$v,variantId:x.id,modelId:x.model,name:x.name,sku:x.sku})
+ CREATE (p:Evidence {version:$v,evidenceId:x.digest,kind:'rag-product',locator:$snapshot,url:x.url})
+ CREATE (m)-[:CITES {version:$v,factId:x.digest}]->(p) RETURN count(m)`, rows},
+			{`UNWIND $rows AS x MATCH (m:Model {version:$v,variantId:x.id})
+ MERGE (a:Capability {version:$v,capabilityId:x.code})
+ CREATE (e:Evidence {version:$v,evidenceId:x.id+'/'+x.key,kind:'capability',locator:x.key,url:x.url})
+ CREATE (m)-[:CITES {version:$v,factId:e.evidenceId}]->(e)
+ CREATE (m)-[r:DECLARES {version:$v,specUrn:x.spec,siid:toInteger(x.siid),iid:toInteger(x.iid),memberKind:x.kind,evidenceId:e.evidenceId}]->(a)
+ RETURN count(r)`, edges},
+		} {
+			res, err := tx.Run(ctx, "CYPHER 25 "+step.query, map[string]any{"v": v, "snapshot": snapshot, "rows": step.data})
+			if err != nil {
+				return false, err
+			}
+			rec, err := res.Single(ctx)
+			if err != nil {
+				return false, err
+			}
+			if rec.Values[0] != int64(len(step.data)) {
+				return false, errors.New("incomplete preview graph")
+			}
+		}
+		return true, nil
+	})
+	return err
+}

@@ -21,6 +21,11 @@ ALIASES = {
 }
 
 
+def requested_capabilities(query):
+    words = set(terms(query))
+    return [code for code, alias in ALIASES.items() if alias in query or code in words]
+
+
 def chunks(products):
     for product in products:
         title = " ".join(filter(None, (product["name"], product["sku"], product["model"])))

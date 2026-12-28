@@ -22,7 +22,13 @@ type Hit = {
   bmScore: number | null
   rrf: number
 }
+type GraphHit = {
+  id: string; name: string; model: string; hybridRank: number | null
+  edges: { capability: string; key: string; url: string }[]
+}
 type Result = TimedResult & {
+  graph: { message?: string; version?: string; rows?: GraphHit[] }
+  capabilities: string[]
   count: number; chunks: number
   vectorMs: number; extraMs: number; vector: Hit[]; hybrid: Hit[]
 }
@@ -31,7 +37,7 @@ type IndexState = {
   busy: boolean
   queue: { pending: number; retrying: number; last: { at: string; ms: number } | null } | null
 }
-const examples = ['哪些开关可以查看用电量？', 'xiaomi.switch.pro3', '人体存在状态', '哪些设备支持双击？']
+const examples = ['哪些开关支持双击和用电量？', '哪些开关可以查看用电量？', 'xiaomi.switch.pro3', '人体存在状态', '哪些设备支持双击？']
 
 function Source({doc}: {doc: Evidence}) {
   const url = doc.member?.url || doc.url
@@ -71,6 +77,33 @@ function Ranking({rows, hybrid, time, onTime}: {rows: Hit[]; hybrid: boolean; ti
   </section>
 }
 
+function GraphRanking({result, onTime}: {result: Result; onTime: () => void}) {
+  const {graph, capabilities, timing} = result
+  if (!graph) return <section className="rag-panel">请重启管理后台以启用 KG-RAG。</section>
+  return <section className="rag-panel">
+    <div className="rag-heading">
+      <h3>KG-RAG · 知识图谱</h3>
+      <Button size="small" type="link" onClick={onTime}>图查询 {(timing.graphMs ?? 0).toFixed(1)} ms ›</Button>
+    </div>
+    <p className="rag-source">设备兼容性未知。能力声明仅说明该型号提供了相应接口。</p>
+    {graph.message && <Alert type="info" showIcon title={graph.message} />}
+    {graph.rows?.map((row, i) => <article key={row.id}>
+      <div className="rag-title"><b>{i + 1}</b>{row.name}</div>
+      <div className="rag-score">
+        <Tag color={row.edges.length === capabilities.length ? 'green' : 'orange'}>能力 {row.edges.length} / {capabilities.length}</Tag>
+        {row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'}
+      </div>
+      <div className="rag-source">{row.model}</div>
+      {row.edges.map(edge => <div key={edge.key} className="rag-edge">
+        <span>↳ 声明 {edge.capability}</span>
+        <small>预览版 {graph.version}</small>
+        {edge.url.startsWith('https://') && <a href={edge.url} title={edge.key} target="_blank" rel="noreferrer">规格原文 ↗</a>}
+        <details><summary>声明标识</summary><small>{edge.key}</small></details>
+      </div>)}
+    </article>)}
+  </section>
+}
+
 export function RagLab() {
   const timing = useRagTiming()
   const [query, setQuery] = useState(examples[0])
@@ -92,8 +125,10 @@ export function RagLab() {
     setError('')
     setNotice('')
     try {
-      const result = await api<Pick<Result, 'count' | 'vectors' | 'encoded' | 'snapshot' | 'timing'>>('rag/index', {})
-      setNotice(`索引已就绪 · 快照 ${result.snapshot.slice(0, 10)} · ${result.count} 个商品 · 复用 ${result.vectors - result.encoded} 个向量 · 新建 ${result.encoded} 个 · 总耗时 ${result.timing.serverMs.toFixed(1)} ms（取数 ${result.timing.sqlMs.toFixed(1)} ms，索引服务 ${result.timing.serviceMs.toFixed(1)} ms）`)
+      const result = await api<Pick<Result, 'count' | 'vectors' | 'encoded' | 'snapshot' | 'timing' | 'graph'>>('rag/index', {})
+      if (!result.graph) throw Error("请重启管理后台以启用 KG-RAG")
+      if (result.graph.message) setError(result.graph.message)
+      setNotice(`向量与关键词索引已就绪 · 快照 ${result.snapshot.slice(0, 10)} · ${result.count} 个商品 · 复用 ${result.vectors - result.encoded} 个向量 · 新建 ${result.encoded} 个 · 总耗时 ${result.timing.serverMs.toFixed(1)} ms（取数 ${result.timing.sqlMs.toFixed(1)} ms，索引服务 ${result.timing.serviceMs.toFixed(1)} ms，图谱 ${result.timing.graphMs?.toFixed(1)} ms）${result.graph.message ? "" : " · 已建预览图"}`)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -163,7 +198,8 @@ export function RagLab() {
     {data && <div className="rag-grid">
       <Ranking onTime={timing.showLatest} rows={data.vector} hybrid={false} time={'向量检索 ' + data.vectorMs + ' ms'} />
       <Ranking onTime={timing.showLatest} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
+      <GraphRanking result={data} onTime={timing.showLatest} />
     </div>}
-    <small>向量与 BM25 各召回最多 50 个商品。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
+    <small>图谱按明确提及的能力命中数排序，同分优先 Hybrid 名次。每项能力展示一条声明。向量与 BM25 各召回最多 50 个商品。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
   </div>
 }

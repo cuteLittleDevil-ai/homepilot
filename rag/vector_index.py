@@ -242,5 +242,6 @@ class HybridIndex:
         stages = [dict(name=name, ms=1000*(b-a)) for name, a, b in
                   zip(["query", "search", "bm25", "rrf"], times, times[1:])]
         return dict(self.active["stats"], encoded=0, stages=stages, vector=rows[:min(k, len(dense))],
-                    hybrid=hybrid, vectorMs=round(1000*(middle-start), 2),
+                    hybrid=hybrid, capabilities=compare.requested_capabilities(query),
+                    vectorMs=round(1000*(middle-start), 2),
                     extraMs=round(1000*(end-middle), 2))

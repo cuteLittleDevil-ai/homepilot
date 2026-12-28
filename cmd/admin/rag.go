@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
 	"github.com/gin-gonic/gin"
 )
 
@@ -122,6 +123,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 	}
 	ctx := c.Request.Context()
 	var sqlTime time.Duration
+	var products, versions json.RawMessage
 	req.Query = strings.TrimSpace(req.Query)
 	input, err := json.Marshal(req)
 	if path == "/index" {
@@ -139,7 +141,6 @@ func (s server) runRAG(c *gin.Context, path string) {
 			c.JSON(429, gin.H{"error": "索引正在同步，请稍后重试"})
 			return
 		}
-		var products, versions json.RawMessage
 		if err := tx.QueryRow(ctx, ragDataset, nil, true).Scan(&products, &versions); err != nil {
 			fail(c, err)
 			return
@@ -171,13 +172,63 @@ func (s server) runRAG(c *gin.Context, path string) {
 		c.JSON(status, gin.H{"error": message})
 		return
 	}
-	if path == "/search" {
-		sqlStart := time.Now()
-		expected, err := hitVersions(response, req.TopK)
+	graphStart := time.Now()
+	var snapshot string
+	json.Unmarshal(response["snapshot"], &snapshot)
+	version, graphErr := catalog.PreviewVersion(snapshot)
+	graph := gin.H{"version": fmt.Sprint(version)}
+	var expected map[string]string
+	if path == "/index" {
+		if graphErr == nil {
+			graphErr = catalog.BuildRAGGraph(ctx, version, snapshot, products, versions)
+		}
+	} else {
+		expected, err = hitVersions(response, req.TopK)
 		if err != nil {
 			c.JSON(502, gin.H{"error": "检索结果缺少有效证据"})
 			return
 		}
+		var codes []string
+		json.Unmarshal(response["capabilities"], &codes)
+		if len(codes) == 0 {
+			graph["message"] = "未识别到明确的能力条件。可尝试「双击和用电量」。"
+		} else if graphErr == nil {
+			var hits []struct{ Doc struct{ ID string } }
+			json.Unmarshal(response["hybrid"], &hits)
+			ids := make([]string, len(hits))
+			for i, h := range hits {
+				ids[i] = h.Doc.ID
+			}
+			rows, e := catalog.CapabilityPaths(ctx, version, snapshot, codes, ids, req.TopK)
+			graphErr = e
+			if e == nil {
+				for _, row := range rows {
+					id, _ := row["id"].(string)
+					digest, _ := row["digest"].(string)
+					if id == "" || digest == "" || (expected[id] != "" && expected[id] != digest) {
+						c.JSON(409, gin.H{"error": "图谱与索引证据不一致，请重新构建索引"})
+						return
+					}
+					expected[id] = digest
+					delete(row, "digest")
+				}
+				graph["rows"] = rows
+				if len(rows) == 0 {
+					graph["message"] = "此快照没有匹配的能力声明。"
+				}
+			}
+		}
+	}
+	if errors.Is(graphErr, catalog.ErrPreviewMissing) {
+		graph["message"] = "当前快照尚未建图，请点击「构建索引」。"
+	} else if graphErr != nil {
+		slog.Warn("RAG 预览图不可用", "errorType", fmt.Sprintf("%T", graphErr))
+		graph["message"] = "图谱不可用，请检查 Neo4j 和图类型后重新构建索引。"
+	}
+	response["graph"], _ = json.Marshal(graph)
+	graphTime := time.Since(graphStart)
+	if path == "/search" {
+		sqlStart := time.Now()
 		ids := make([]string, 0, len(expected))
 		for id := range expected {
 			ids = append(ids, id)
@@ -195,6 +246,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 		sqlTime = time.Since(sqlStart)
 	}
 	response["timing"], _ = json.Marshal(gin.H{
+		"graphMs":   graphTime.Seconds() * 1000,
 		"sqlMs":     sqlTime.Seconds() * 1000,
 		"serviceMs": searchTime.Seconds() * 1000,
 		"serverMs":  time.Since(started).Seconds() * 1000,

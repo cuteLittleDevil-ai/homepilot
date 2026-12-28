@@ -5,6 +5,12 @@ import compare
 
 
 class CompareTest(unittest.TestCase):
+    def test_explicit_capabilities(self):
+        self.assertCountEqual(compare.requested_capabilities("双击、用电量、DOUBLE-CLICK"),
+                              ["double-click", "power-consumption"])
+        self.assertEqual(compare.requested_capabilities("xiaomi.switch.pro3"), [])
+        self.assertEqual(compare.requested_capabilities("unknown-double-click"), [])
+
     def setUp(self):
         member = dict(key="1", service="switch", kind="event", code="double-click", url="https://example.org")
         self.products = [

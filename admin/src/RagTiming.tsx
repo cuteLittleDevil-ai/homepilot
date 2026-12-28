@@ -9,7 +9,7 @@ type Startup = {
 }
 export type TimedResult = {
   startup: Startup
-  timing: { sqlMs: number; serviceMs: number; serverMs: number }
+  timing: { sqlMs: number; serviceMs: number; serverMs: number; graphMs?: number }
   stages: Stage[]
   snapshot: string; model: string; encoded: number; vectors: number
 }
@@ -19,6 +19,7 @@ type Run = {
 }
 const key = 'homepilot.rag.timings.v1'
 const labels: Record<string, string> = {
+  graph: 'Neo4j 能力路径与排序',
   sql: 'PostgreSQL 取数', verify: 'PostgreSQL 批量核对证据', imports: 'Python 依赖与输入', documents: '生成文本与快照',
   service: '检索服务通信与处理', warmup: 'BGE 推理预热', torch: '加载 PyTorch', transformers: '加载 Transformers', fingerprint: '计算模型指纹',
   tokenizer: '加载分词器', model: '加载 BGE 模型', connect: '连接 Qdrant',
@@ -44,13 +45,13 @@ function loadHistory(): Run[] {
 function measure(total: number, topK: number, result?: TimedResult): Run {
   const base = { at: Date.now(), total, topK }
   if (!result) return { ...base, stages: [] }
-  const { sqlMs, serviceMs, serverMs } = result.timing
+  const { sqlMs, serviceMs, serverMs, graphMs = 0 } = result.timing
   const { snapshot, model, encoded, vectors } = result
   const pythonMs = result.stages.reduce((sum, s) => sum + s.ms, 0)
   return { ...base, startup: result.startup, snapshot, model, encoded, vectors, stages: [
-    ...result.stages, { name: 'verify', ms: sqlMs },
+    ...result.stages, ...(graphMs ? [{ name: 'graph', ms: graphMs }] : []), { name: 'verify', ms: sqlMs },
     { name: 'service', ms: Math.max(0, serviceMs - pythonMs) },
-    { name: 'go', ms: Math.max(0, serverMs - sqlMs - serviceMs) },
+    { name: 'go', ms: Math.max(0, serverMs - sqlMs - serviceMs - graphMs) },
     { name: 'browser', ms: Math.max(0, total - serverMs) },
   ] }
 }
