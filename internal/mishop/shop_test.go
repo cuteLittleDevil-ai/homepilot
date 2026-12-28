@@ -20,7 +20,7 @@ func TestSearch(t *testing.T) {
 }
 
 func TestStoreVariants(t *testing.T) {
-	raw := `{"code":200,"data":{"product_info":{"name":"开关 Mesh","product_id":1},"goods_list":[
+	raw := `{"code":200,"data":{"product_info":{"name":"开关 Mesh","product_desc":"<font>支持</font> 单零火","product_id":1},"goods_list":[
  {"goods_info":{"product_id":2,"goods_id":11,"name":"开关 单开","price":"84.9","market_price":99,"is_stock":false,"img_url":"//cdn.cnbj1.fds.api.mi-img.com/test.png"},"service_list":[{"price":"40"}]},
  {"goods_info":{"product_id":2,"goods_id":12,"name":"开关 双开","price":"0","market_price":null}},
  {"goods_info":{"product_id":2,"goods_id":13,"name":"开关 三开","price":"","img_url":"https://invalid.example/image"}}]}}`
@@ -29,7 +29,7 @@ func TestStoreVariants(t *testing.T) {
 		t.Fatal(err, items)
 	}
 	a := items[0]
-	if *a.Price != 8490 || *a.MarketPrice != 9900 || *a.Stock || a.Category != "switch" || a.ProtocolHints[0] != "Mesh" || !strings.HasSuffix(a.URL, "product_id=1&default_goodsId=11") || a.Image == "" {
+	if a.Description != "支持 单零火" || *a.Price != 8490 || *a.MarketPrice != 9900 || *a.Stock || a.Category != "switch" || a.ProtocolHints[0] != "Mesh" || !strings.HasSuffix(a.URL, "product_id=1&default_goodsId=11") || a.Image == "" {
 		t.Fatal(a)
 	}
 	if *items[1].Price != 0 || items[2].Price != nil || items[2].Image != "" {

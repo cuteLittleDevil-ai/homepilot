@@ -32,7 +32,7 @@ type Run = {
 const key = 'homepilot.rag.timings.v1'
 const labels: Record<string, string> = {
   graph: '知识图谱 · KG-RAG',
-  sql: 'PostgreSQL 取数', verify: 'PostgreSQL 核验证据', imports: 'Python 依赖与输入', documents: '生成文本与快照',
+  sql: 'PostgreSQL 取数', verify: '核对审核状态与证据', imports: 'Python 依赖与输入', documents: '生成文本与快照',
   service: '检索服务通信与处理', warmup: 'BGE 推理预热', torch: '加载 PyTorch', transformers: '加载 Transformers', fingerprint: '计算模型指纹',
   tokenizer: '加载分词器', model: '加载 BGE 模型', connect: '连接 Qdrant',
   scan: '检查向量索引', sync: '增量编码与同步', query: '问题向量化',

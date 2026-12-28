@@ -23,16 +23,21 @@ import (
 // binding even when a device has no eligible capability declarations.
 const ragDataset = `with products as (
  select p.batch_id, p.payload->>'Name' as name, p.payload->>'SKU' as sku,
- p.payload->'Quote'->>'goodsId' as model, p.source_url, false as technical
+ p.payload->'Quote'->>'goodsId' as model, p.source_url, false as technical, p.payload->'Quote' as quote
  from catalog.collection_items p where ($1::text[] is null or p.batch_id=any($1)) and ` + unlinkedShop + ` and p.payload->>'Confirmed'='true'
  union all
- select b.batch_id,b.payload->>'Name',b.payload->>'SKU',d.payload->>'model',b.source_url,true
+ select b.batch_id,b.payload->>'Name',b.payload->>'SKU',d.payload->>'model',b.source_url,true,
+ (select p.payload->'Quote' from catalog.collection_items l join catalog.collection_items p using(batch_id)
+  where l.item_kind='shop_link' and l.review_status='approved' and l.payload->>'Batch'=b.batch_id
+  and p.item_kind='shop_product' and p.review_status='approved' and p.payload->>'Confirmed'='true'
+  and p.source_url=b.source_url)
  from catalog.collection_items b join catalog.collection_items d using(batch_id)
  where ($1::text[] is null or b.batch_id=any($1)) and b.item_kind='binding' and b.review_status='approved' and b.payload->>'Confirmed'='true'
  and d.item_kind='device' and d.review_status='approved' and b.item_key='cn/'||d.item_key
 ), evidence as (
 select p.batch_id, json_build_object(
  'id',p.batch_id,'name',p.name,'sku',p.sku,'model',p.model,'url',p.source_url,
+ 'shopDigest',p.quote->>'sha256','goodsId',p.quote->'goodsId',
  'members',coalesce((select json_agg(json_build_object(
  'key',c.item_key,'code',split_part(c.payload->>'type',':',4),
  'service',split_part(c.payload->>'service',':',4),'kind',c.payload->>'memberKind',
@@ -40,16 +45,19 @@ select p.batch_id, json_build_object(
  from catalog.collection_items c where p.technical and c.batch_id=p.batch_id
  and c.item_kind='capability' and c.review_status='approved' and c.payload->>'kind'='DECLARES'),'[]')
 ) as doc from products p)
-select coalesce(json_agg(doc order by batch_id) filter (where $2::boolean),'[]'),
- coalesce(json_object_agg(batch_id,encode(sha256(convert_to(doc::text,'UTF8')),'hex')),'{}')
- from evidence`
+select coalesce(json_agg(doc order by batch_id),'[]') from evidence`
 
 const ragURL = "http://127.0.0.1:8000"
 
+// Full OCR batches can take longer than interactive searches on CPU.
+const ragBuildTimeout = 3 * time.Minute
+
 var ragHTTP = &http.Client{
-	Timeout:       55 * time.Second,
+	Timeout:       200 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
+
+var ragBuildHTTP = &http.Client{Timeout: ragBuildTimeout, CheckRedirect: ragHTTP.CheckRedirect}
 
 func logRAGStartup() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -142,7 +150,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 			c.JSON(429, gin.H{"error": "索引正在同步，请稍后重试"})
 			return
 		}
-		if err := tx.QueryRow(ctx, ragDataset, nil, true).Scan(&products, &versions); err != nil {
+		if products, versions, err = readDataset(ctx, tx, nil); err != nil {
 			fail(c, err)
 			return
 		}
@@ -158,7 +166,11 @@ func (s server) runRAG(c *gin.Context, path string) {
 		return
 	}
 	searchStart := time.Now()
-	response, status := callRAG(ctx, ragHTTP, path, input)
+	client := ragHTTP
+	if path == "/index" {
+		client = ragBuildHTTP
+	}
+	response, status := callRAG(ctx, client, path, input)
 	searchTime := time.Since(searchStart)
 	if status != http.StatusOK {
 		message := "检索服务不可用，请检查 Docker 中的 rag 和 qdrant 服务"
@@ -268,8 +280,12 @@ func (s server) runRAG(c *gin.Context, path string) {
 			ids = append(ids, id)
 		}
 		var current map[string]string
-		var unused json.RawMessage
-		if err := s.db.QueryRow(ctx, ragDataset, ids, false).Scan(&unused, &current); err != nil {
+		_, rawVersions, err := readDataset(ctx, s.db, ids)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		if err := json.Unmarshal(rawVersions, &current); err != nil {
 			fail(c, err)
 			return
 		}

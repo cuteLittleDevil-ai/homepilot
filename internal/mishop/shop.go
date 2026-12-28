@@ -3,7 +3,6 @@
 package mishop
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -27,6 +26,7 @@ type Item struct {
 	SKU           int64      `json:"storeSku"`
 	Name          string     `json:"name"`
 	Family        string     `json:"family"`
+	Description   string     `json:"description,omitempty"`
 	Category      string     `json:"category"`
 	Price         *int64     `json:"priceFen"`
 	MarketPrice   *int64     `json:"marketPriceFen"`
@@ -154,32 +154,35 @@ func SourceURL(id int64) string {
 	return fmt.Sprintf("https://api2.order.mi.com/product/view?product_id=%d&version=2", id)
 }
 
-func Parse(raw []byte, id int64, keyword string, at time.Time) ([]Item, error) {
-	var r struct {
-		Code int
-		Data struct {
-			Product struct {
-				ID      int64 `json:"product_id"`
-				Name    string
-				Enabled *bool `json:"is_enable"`
-			} `json:"product_info"`
-			Goods []struct {
-				Info struct {
-					ID          int64 `json:"product_id"`
-					GoodsID     int64 `json:"goods_id"`
-					CommodityID int64 `json:"commodity_id"`
-					SKU         int64
-					Name        string
-					Price       json.RawMessage
-					Market      json.RawMessage `json:"market_price"`
-					OnSale      *bool           `json:"is_sale"`
-					Stock       *bool           `json:"is_stock"`
-					Image       string          `json:"img_url"`
-					Images      []string        `json:"imgs"`
-				} `json:"goods_info"`
-			} `json:"goods_list"`
-		}
+type productResponse struct {
+	Code int
+	Data struct {
+		Product struct {
+			ID          int64 `json:"product_id"`
+			Name        string
+			Description string `json:"product_desc"`
+			Enabled     *bool  `json:"is_enable"`
+		} `json:"product_info"`
+		Goods []struct {
+			Info struct {
+				ID          int64 `json:"product_id"`
+				GoodsID     int64 `json:"goods_id"`
+				CommodityID int64 `json:"commodity_id"`
+				SKU         int64
+				Name        string
+				Price       json.RawMessage
+				Market      json.RawMessage `json:"market_price"`
+				OnSale      *bool           `json:"is_sale"`
+				Stock       *bool           `json:"is_stock"`
+				Image       string          `json:"img_url"`
+				Images      []string        `json:"imgs"`
+			} `json:"goods_info"`
+		} `json:"goods_list"`
 	}
+}
+
+func Parse(raw []byte, id int64, keyword string, at time.Time) ([]Item, error) {
+	var r productResponse
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, fmt.Errorf("invalid store detail: %w", err)
 	}
@@ -187,7 +190,7 @@ func Parse(raw []byte, id int64, keyword string, at time.Time) ([]Item, error) {
 	if r.Code != 200 || id <= 0 || p.ID != id || strings.TrimSpace(p.Name) == "" || len(r.Data.Goods) == 0 || (p.Enabled != nil && !*p.Enabled) {
 		return nil, fmt.Errorf("missing, disabled or mismatched product %d (code %d)", id, r.Code)
 	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+	digest := Digest(raw)
 	var items []Item
 	for _, g := range r.Data.Goods {
 		v := g.Info
@@ -209,7 +212,7 @@ func Parse(raw []byte, id int64, keyword string, at time.Time) ([]Item, error) {
 		if img == "" && len(v.Images) > 0 {
 			img = imageURL(v.Images[0])
 		}
-		items = append(items, Item{ProductID: v.ID, GoodsID: v.GoodsID, CommodityID: v.CommodityID, SKU: v.SKU, Name: v.Name, Family: p.Name, Category: category(v.Name), Price: price, MarketPrice: market, OnSale: v.OnSale, Stock: v.Stock, Image: img, ProtocolHints: hints(p.Name + " " + v.Name), URL: BuyURL(id) + "&default_goodsId=" + strconv.FormatInt(v.GoodsID, 10), Source: SourceURL(id), Digest: digest, Captured: at})
+		items = append(items, Item{ProductID: v.ID, GoodsID: v.GoodsID, CommodityID: v.CommodityID, SKU: v.SKU, Name: v.Name, Family: p.Name, Description: description(p.Description), Category: category(v.Name), Price: price, MarketPrice: market, OnSale: v.OnSale, Stock: v.Stock, Image: img, ProtocolHints: hints(p.Name + " " + v.Name), URL: BuyURL(id) + "&default_goodsId=" + strconv.FormatInt(v.GoodsID, 10), Source: SourceURL(id), Digest: digest, Captured: at})
 	}
 	if len(items) == 0 {
 		return nil, fmt.Errorf("product %d does not match search", id)

@@ -60,3 +60,20 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.client.get("/index").json(), {"index": None, "busy": False})
         self.runtime.index.active = {"stats": {"count": 3}, "versions": {"private": "data"}}
         self.assertEqual(self.client.get("/index").json(), {"index": {"count": 3}, "busy": False})
+
+    def test_details_require_source_and_pass_through_build_and_sync(self):
+        page = dict(text="感知静态人体存在", url="https://example.org/1",
+                    position=1, imageHash="b" * 64)
+        product = dict(self.build["products"][0], family="人在传感器", shopDigest="a" * 64, details=[page])
+        for invalid in [dict(product, family=""), dict(product, shopDigest="bad"),
+                        dict(product, details=[dict(page, url="file:///bad")]),
+                        dict(product, details=[dict(page, position=0)])]:
+            self.assertEqual(self.client.post("/index", json=dict(self.build, products=[invalid])).status_code, 422)
+        self.runtime.index.build.assert_not_called()
+        self.runtime.index.build.return_value = {}
+        self.runtime.index.sync.return_value = {}
+        body = dict(self.build, products=[product])
+        self.assertEqual(self.client.post("/index", json=body).status_code, 200)
+        self.runtime.index.build.assert_called_once_with([product], self.build["versions"])
+        self.assertEqual(self.client.post("/sync", json=dict(body, batches=["1"])).status_code, 200)
+        self.runtime.index.sync.assert_called_once_with(["1"], [product], self.build["versions"])

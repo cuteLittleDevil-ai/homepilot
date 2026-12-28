@@ -37,6 +37,14 @@ func main() {
 	flag.StringVar(&o.ids, "ids", "", "comma-separated Xiaomi product_id values instead of search")
 	flag.IntVar(&o.limit, "limit", 3, "maximum products per keyword on first results page (1-20)")
 	flag.BoolVar(&o.ocr, "ocr", false, "read detail images with the optional local Vision helper")
+	var backfill string
+	flag.Func("backfill", "populate OCR cache for the given snapshot file without changing it", func(path string) error {
+		if strings.TrimSpace(path) == "" {
+			return fmt.Errorf("snapshot path required")
+		}
+		backfill = path
+		return nil
+	})
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
@@ -74,7 +82,17 @@ func main() {
 		}
 		return raw, err
 	}
-	if err := collect(ctx, o, fetch); err != nil {
+	var err error
+	if backfill != "" {
+		if o.ids != "" || o.keywords != "" || !o.ocr || strings.TrimSpace(o.out) == "" {
+			err = fmt.Errorf("use -backfill with -ocr and a snapshot directory, without -ids or -keywords")
+		} else {
+			err = backfillOCR(ctx, o.out, backfill, fetch)
+		}
+	} else {
+		err = collect(ctx, o, fetch)
+	}
+	if err != nil {
 		slog.Error("mi-shop failed", "error", err)
 		os.Exit(1)
 	}
@@ -148,7 +166,7 @@ func collect(ctx context.Context, o options, fetch fetcher) error {
 			return err
 		}
 		if o.ocr {
-			evidence, err := recognize(ctx, raw, fetch, mishop.BuyURL(id))
+			evidence, err := recognize(ctx, o.out, raw, fetch, mishop.BuyURL(id), vision)
 			if err != nil {
 				return fmt.Errorf("product %d OCR: %w", id, err)
 			}
@@ -213,35 +231,14 @@ func write(path string, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
-func recognize(ctx context.Context, raw []byte, fetch fetcher, referer string) ([]mishop.Evidence, error) {
+func vision(ctx context.Context, image []byte) ([]byte, error) {
 	path, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	var result []mishop.Evidence
-	seen := map[string]bool{}
-	for _, u := range mishop.DetailImages(raw) {
-		image, err := fetch(ctx, u, referer)
-		if err != nil {
-			return nil, err
-		}
-		timeout, cancel := context.WithTimeout(ctx, 30*time.Second)
-		cmd := exec.CommandContext(timeout, filepath.Join(filepath.Dir(path), "mi-shop-ocr"))
-		cmd.Stdin = bytes.NewReader(image)
-		text, err := cmd.Output()
-		cancel()
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range mishop.Extract(string(text), u) {
-			if !seen[e.Kind] {
-				result = append(result, e)
-				seen[e.Kind] = true
-			}
-		}
-		if len(seen) == 3 {
-			break
-		}
-	}
-	return result, nil
+	timeout, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(timeout, filepath.Join(filepath.Dir(path), "mi-shop-ocr"))
+	cmd.Stdin = bytes.NewReader(image)
+	return cmd.Output()
 }

@@ -10,8 +10,10 @@ type Evidence = {
   name: string
   text: string
   url: string
+  sku?: string
   member?: { url: string; key: string }
   alias?: string
+  detail?: { url: string; family: string; position?: number; offset: number; shopDigest: string; imageHash?: string }
 }
 type Hit = {
   doc: Evidence
@@ -64,7 +66,7 @@ function ExampleGuide({example, result}: {example: typeof examples[number]; resu
   const route = result?.graphTrace?.route
   const sku = example.sku
   const target = sku
-    ? result?.hybrid.find(hit => hit.doc.text.split(/\s+/).includes(sku))
+    ? result?.hybrid.find(hit => hit.doc.detail ? hit.doc.sku === sku : hit.doc.text.split(/\s+/).includes(sku))
     : route === 'combined' && top?.hybridRank ? result?.hybrid[top.hybridRank - 1] : undefined
   const matched = target && rows.find(row => row.id === target.doc.id)
   const ranks = first && [
@@ -92,12 +94,15 @@ function ExampleGuide({example, result}: {example: typeof examples[number]; resu
 }
 
 function Source({doc}: {doc: Evidence}) {
-  const url = doc.member?.url || doc.url
+  const detail = doc.detail
+  const url = detail?.url || doc.member?.url || doc.url
   return <div className="rag-source">
+    {detail && <div><Tag color="gold">{detail.position ? '详情图 OCR · 第 ' + detail.position + ' 张' : '商城描述'}</Tag>
+      <small>系列资料，具体型号需核实</small></div>}
     {doc.text}
     {doc.alias && <small>（中文检索别名）</small>}
-    {url?.startsWith('https://') && <a href={url} target="_blank" rel="noreferrer" title={doc.member?.key}>
-      {doc.member ? 'MIoT 规格' : '商品来源'} ↗
+    {url?.startsWith('https://') && <a href={url} target="_blank" rel="noreferrer" title={doc.member?.key ?? (detail?.imageHash || detail?.shopDigest)}>
+      {detail?.position ? '查看原图' : detail ? '系列商品页' : doc.member ? 'MIoT 规格' : '商品来源'} ↗
     </a>}
   </div>
 }

@@ -130,3 +130,15 @@ class HybridTest(unittest.TestCase):
         self.assertEqual(self.index.sync(*delta)["count"], 1)
         with self.assertRaises(ValueError):
             self.index.sync(["0"], [], {"1": "bad"})
+
+    def test_family_ocr_search_and_revocation(self):
+        p = dict(self.products[0], family="开关", shopDigest="a" * 64, details=[
+            dict(text="单零火兼容", position=7, imageHash="b" * 64, url="https://example.org/7")])
+        self.index.build(self.products, self.versions)
+        delta = self.index.sync(["0"], [p], {"0": "new"})
+        self.assertEqual(delta["chunks"], 4)
+        hit = self.index.search("单零火兼容", 3)["hybrid"][0]
+        self.assertEqual(hit["doc"]["id"], "0")
+        self.assertEqual((hit["bmDoc"] or hit["doc"])["detail"]["position"], 7)
+        self.index.sync(["0"], [], {})
+        self.assertTrue(all(r["bmRank"] is None for r in self.index.search("单零火兼容", 3)["hybrid"]))

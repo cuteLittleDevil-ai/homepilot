@@ -26,7 +26,7 @@ func (s server) watchRAG(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			run, cancel := context.WithTimeout(ctx, 60*time.Second)
+			run, cancel := context.WithTimeout(ctx, ragBuildTimeout+5*time.Second)
 			err := s.syncRAG(run)
 			cancel()
 			if err != nil {
@@ -52,7 +52,7 @@ func (s server) syncRAG(ctx context.Context) error {
 	if locked, err := lockIndex(ctx, tx); err != nil || !locked {
 		return err
 	}
-	if err := processRAG(ctx, tx, ragHTTP); err != nil {
+	if err := processRAG(ctx, tx, ragBuildHTTP); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -68,8 +68,8 @@ func processRAG(ctx context.Context, tx pgx.Tx, client *http.Client) error {
 		return err
 	}
 	start := time.Now()
-	var products, versions json.RawMessage
-	if err = tx.QueryRow(ctx, ragDataset, ids, true).Scan(&products, &versions); err != nil {
+	products, versions, err := readDataset(ctx, tx, ids)
+	if err != nil {
 		return err
 	}
 	input, err := json.Marshal(map[string]any{"batches": ids, "products": products, "versions": versions})

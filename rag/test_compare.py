@@ -63,3 +63,21 @@ class CompareTest(unittest.TestCase):
         cosine = Mock(side_effect=OSError("model unavailable"))
         with self.assertRaises(OSError):
             compare.compare(self.request, cosine)
+
+    def test_family_details_keep_source_and_cover_long_images(self):
+        text = "静" * 319 + "静态人体存在" + "动" * 310
+        page = dict(text=text, position=8, imageHash="b" * 64, url="https://example.org/8")
+        product = dict(self.products[0], family="开关系列", shopDigest="a" * 64,
+                       details=[dict(text="系列卖点", url="https://example.org/product"),
+                                page, page, dict(page, text="  ")])
+        docs = list(compare.chunks([product]))
+        self.assertEqual(len(docs), 6)
+        self.assertIn("member", docs[-1])
+        self.assertNotIn("member", docs[1])
+        self.assertNotIn("position", docs[1]["detail"])
+        self.assertEqual([d["detail"]["offset"] for d in docs[2:5]], [0, 280, 560])
+        self.assertIn("静态人体存在", docs[3]["text"])
+        self.assertTrue(docs[4]["text"].endswith(text[560:]))
+        self.assertEqual(docs[2]["detail"]["url"], page["url"])
+        self.assertEqual(docs[2]["detail"]["shopDigest"], product["shopDigest"])
+        self.assertEqual(docs[2]["detail"]["position"], 8)

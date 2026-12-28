@@ -69,7 +69,11 @@ func (s server) routes(addr string) http.Handler {
 		c.Header("X-Frame-Options", "DENY")
 		c.Header("Cache-Control", "no-store")
 		req.Body = http.MaxBytesReader(c.Writer, req.Body, 256<<10)
-		ctx, cancel := context.WithTimeout(req.Context(), 60*time.Second)
+		timeout := time.Minute
+		if req.Method == http.MethodPost && req.URL.Path == "/api/rag/index" {
+			timeout = ragBuildTimeout + 15*time.Second
+		}
+		ctx, cancel := context.WithTimeout(req.Context(), timeout)
 		defer cancel()
 		c.Request = req.WithContext(ctx)
 		c.Next()

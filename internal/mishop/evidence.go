@@ -38,8 +38,8 @@ func DetailImages(raw []byte) []string {
 		if tab.Name != "商品详情" {
 			continue
 		}
-		for i := len(tab.Content) - 1; i >= 0 && len(urls) < 5; i-- {
-			v := tab.Content[i].View
+		for _, part := range tab.Content {
+			v := part.View
 			if v.Title == "价格说明" || v.Title == "官方微信" {
 				continue
 			}

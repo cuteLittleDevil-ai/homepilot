@@ -273,7 +273,12 @@ func findMiShopBinary() (string, error) {
 }
 
 func (sc *collectorScheduler) execute(runID string, cfg scheduleConfig) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	timeout := 10 * time.Minute
+	if cfg.OCR {
+		// Full detail pages can require over a thousand rate-limited requests.
+		timeout = time.Hour
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	var report *catalog.PriceSyncReport

@@ -26,11 +26,32 @@ def requested_capabilities(query):
     return [code for code, alias in ALIASES.items() if alias in query or code in words]
 
 
+def detail_chunks(product, base):
+    # Series copy is retrieval context only. Keep it separate from device declarations.
+    seen = set()
+    for page in product.get("details", []):
+        text = page["text"].strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        source = {k: v for k, v in page.items() if k != "text"}
+        source["shopDigest"] = product["shopDigest"]
+        source["family"] = product["family"]
+        # Keep long OCR images searchable beyond the encoder's 512-token window.
+        for start in range(0, len(text), 280):
+            fragment = text[start:start+320]
+            yield dict(base, sku=product.get("sku"), text=f'{product["family"]} · {fragment}',
+                       detail=dict(source, offset=start))
+            if start + 320 >= len(text):
+                break
+
+
 def chunks(products):
     for product in products:
         title = " ".join(filter(None, (product["name"], product["sku"], product["model"])))
         base = dict(id=product["id"], name=product["name"], url=product["url"])
         yield dict(base, text=title)
+        yield from detail_chunks(product, base)
         for m in product["members"]:
             code = m["code"]
             alias = ALIASES.get(code, "")

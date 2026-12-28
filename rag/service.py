@@ -104,6 +104,13 @@ class Member(BaseModel):
     url: str
 
 
+class Detail(BaseModel):
+    text: str = Field(min_length=1)
+    url: str = Field(pattern=r"^https://")
+    position: int = Field(default=0, ge=0)
+    imageHash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
 class Product(BaseModel):
     id: str
     name: str
@@ -111,6 +118,18 @@ class Product(BaseModel):
     model: str | None
     url: str
     members: list[Member]
+    family: str = ""
+    shopDigest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    details: list[Detail] = Field(default_factory=list)
+
+    @field_validator("details")
+    @classmethod
+    def check_sources(cls, pages, info):
+        if pages and (not info.data.get("family") or not info.data.get("shopDigest")):
+            raise ValueError("missing family source")
+        if any(bool(p.position) != bool(p.imageHash) for p in pages):
+            raise ValueError("incomplete image source")
+        return pages
 
 
 class Build(BaseModel):
@@ -163,10 +182,10 @@ def retrieve(body: Search | Build | Sync):
     try:
         runtime = app.state.runtime
         if isinstance(body, Sync):
-            result = runtime.index.sync(body.batches, [p.model_dump() for p in body.products], body.versions)
+            result = runtime.index.sync(body.batches, [p.model_dump(exclude_unset=True) for p in body.products], body.versions)
             result["stages"] = []
         elif isinstance(body, Build):
-            result = runtime.index.build([p.model_dump() for p in body.products], body.versions)
+            result = runtime.index.build([p.model_dump(exclude_unset=True) for p in body.products], body.versions)
             result["stages"] = []
         else:
             result = runtime.index.search(body.query, body.topK)
