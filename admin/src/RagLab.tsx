@@ -39,12 +39,57 @@ type IndexState = {
   queue: { pending: number; retrying: number; last: { at: string; ms: number } | null } | null
 }
 const examples = [
-  '哪些开关支持双击和用电量？',
-  'xiaomi.switch.pro3',
-  'xiaomi.switch.pro3 支持双击吗',
-  '与 xiaomi.switch.pro3 有相同能力的其他设备',
-  '我已有 xiaomi.switch.pro3，想再买个开关，哪款和它的功能最相似？',
+  {
+    query: '我想双击控制灯光，XMQBKG05LM 支持吗？',
+    sku: 'XMQBKG05LM',
+    hybrid: '「控制灯光」容易让向量检索优先找到灯具。BM25 能匹配零售型号和「双击」，帮助目标开关在融合后排到前面。',
+    graph: '图谱按「双击」查找设备，零售型号不参与图谱筛选。对照同一商品的规格，双击事件只能证明开关能上报双击，无法确认具体灯具能否联动。',
+  },
+  {
+    query: 'xiaomi.switch.pro3 支持双击吗',
+    hybrid: 'BM25 能匹配型号，向量能找到描述双击的文本。两路按名次融合，其他支持双击的型号也可能排在前面。',
+    graph: '限定 xiaomi.switch.pro3，再查双击事件。多条声明可能来自不同通道，未查到声明时只能说未知。',
+  },
+  {
+    query: '我已有 xiaomi.switch.pro3，想再买个开关，哪款和它的功能最相似？',
+    hybrid: '型号和「开关」能找回相关商品，也可能找回已有设备。文本相似度无法衡量两款设备共有多少功能。',
+    graph: '排除原型号，按双方规格中相同的能力数排序。可核对两端证据，功能相似仍需另查安装和兼容条件。',
+  },
 ]
+
+function ExampleGuide({example, result}: {example: typeof examples[number]; result?: Result}) {
+  const first = result?.hybrid[0]
+  const rows = result?.graph?.rows ?? []
+  const top = rows[0]
+  const route = result?.graphTrace?.route
+  const sku = example.sku
+  const target = sku
+    ? result?.hybrid.find(hit => hit.doc.text.split(/\s+/).includes(sku))
+    : route === 'combined' && top?.hybridRank ? result?.hybrid[top.hybridRank - 1] : undefined
+  const matched = target && rows.find(row => row.id === target.doc.id)
+  const ranks = first && [
+    first.vectorRank && '向量第 ' + first.vectorRank + ' 名',
+    first.bmRank && 'BM25 第 ' + first.bmRank + ' 名',
+  ].filter(Boolean).join('、')
+  return <div className="rag-guide">
+    <div>
+      <b>Hybrid · 为什么这样排</b>
+      <p>{example.hybrid}</p>
+      {result && target && target.vectorRank && target.bmRank
+        ? <small>{sku ?? top.model} · 纯向量第 {target.vectorRank} 名，BM25 第 {target.bmRank} 名，Hybrid 第 {result.hybrid.indexOf(target) + 1} 名。</small>
+        : first && ranks && <small>本次首位「{first.doc.name}」{ranks}。</small>}
+    </div>
+    <div>
+      <b>KG-RAG · 如何核实</b>
+      <p>{example.graph}</p>
+      {sku && matched?.edges.some(edge => memberCode(edge.capability) === 'double-click') &&
+        <small>{sku} 对应 {matched.model}，本次找到双击事件声明。</small>}
+      {top && route === 'combined' && <small>{top.model} 查到 {top.edges.length} 条双击声明。</small>}
+      {result && top && route === 'related' && <small>首位 {top.model} 共享 {top.edges.length} 项能力，
+        {top.hybridRank ? '在 Hybrid 排第 ' + top.hybridRank + ' 名' : '未出现在本次 Hybrid 结果中'}。</small>}
+    </div>
+  </div>
+}
 
 function Source({doc}: {doc: Evidence}) {
   const url = doc.member?.url || doc.url
@@ -179,7 +224,8 @@ function GraphRanking({result, onTime}: {result: Result; onTime: () => void}) {
 
 export function RagLab() {
   const timing = useRagTiming()
-  const [query, setQuery] = useState(examples[0])
+  const [query, setQuery] = useState(examples[0].query)
+  const example = examples.find(item => item.query === query.trim())
   const [topK, setTopK] = useState(5)
   const [data, setData] = useState<Result>()
   const [revision, setRevision] = useState(0)
@@ -244,8 +290,9 @@ export function RagLab() {
         <Button type="primary" size="large" icon={<SearchOutlined />} loading={searching}
           disabled={building || !query.trim()} onClick={run}>开始对比</Button>
       </div>
-      <div className="rag-examples"><small>示例</small>{examples.map(q =>
-        <Button key={q} size="small" type="text" disabled={busy} onClick={() => edit(q)}>{q}</Button>)}{timing.panel}</div>
+      <div className="rag-examples"><small>示例</small>{examples.map(({query: q}) =>
+        <Button key={q} size="small" type="text" aria-pressed={example?.query === q} disabled={busy} onClick={() => edit(q)}>{q}</Button>)}{timing.panel}</div>
+      {example && <ExampleGuide example={example} result={data} />}
       <div className="rag-index rag-meta">
         <b>检索索引</b>
         {status.error ? <Tag color="error">{status.error}</Tag> : !status.data ? '读取中…' : <>

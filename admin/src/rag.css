@@ -72,3 +72,11 @@
   .rag-path { gap: 3px; font-size: 12px; }
   .rag-path b, .rag-path > div { padding: 6px 3px; }
 }
+.rag-examples button[aria-pressed] { height: auto; white-space: normal; text-align: left; max-width: 100%; }
+.rag-examples button[aria-pressed=true] { background: #e4f5f2; }
+.rag-guide { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+.rag-guide > div { padding: 12px 16px; border-radius: 10px; background: #f1f5fb; color: #345782; font-size: 13px; }
+.rag-guide > div + div { background: #edf8f6; color: #11665e; }
+.rag-guide p { margin: 5px 0 0; color: #405770; line-height: 1.65; }
+.rag-guide small { display: block; margin-top: 6px; color: inherit; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .rag-guide { grid-template-columns: 1fr; } }
