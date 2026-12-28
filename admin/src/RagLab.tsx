@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Input, Select, Tag } from 'antd'
+import { Alert, Button, Drawer, Input, Tabs, Select, Tag } from 'antd'
 import { SearchOutlined } from '@ant-design/icons'
 import { api, date, useData } from './api'
 import { routes, useRagTiming, type TimedResult } from './RagTiming'
@@ -38,7 +38,13 @@ type IndexState = {
   busy: boolean
   queue: { pending: number; retrying: number; last: { at: string; ms: number } | null } | null
 }
-const examples = ['哪些开关支持双击和用电量？', 'xiaomi.switch.pro3', 'xiaomi.switch.pro3 支持双击吗', '与 xiaomi.switch.pro3 有相同能力的其他设备']
+const examples = [
+  '哪些开关支持双击和用电量？',
+  'xiaomi.switch.pro3',
+  'xiaomi.switch.pro3 支持双击吗',
+  '与 xiaomi.switch.pro3 有相同能力的其他设备',
+  '我已有 xiaomi.switch.pro3，想再买个开关，哪款和它的功能最相似？',
+]
 
 function Source({doc}: {doc: Evidence}) {
   const url = doc.member?.url || doc.url
@@ -78,7 +84,17 @@ function Ranking({rows, hybrid, time, onTime}: {rows: Hit[]; hybrid: boolean; ti
   </section>
 }
 
+const capabilityNames: Record<string, string> = {
+  'occupancy-status': '人体存在状态', 'motion-detected': '检测到人体移动',
+  'no-motion-duration': '无移动持续时间', 'no-one-duration': '无人持续时间',
+  illumination: '光照强度', 'electric-power': '实时功率', 'power-consumption': '用电量',
+  'double-click': '双击', 'long-press': '长按',
+}
+const memberCode = (id: string) => id.split('.').pop()!
+const capabilityName = (id: string) => capabilityNames[memberCode(id)] ?? memberCode(id)
+
 function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
+  const [view, setView] = useState<string>()
   const route = result.graphTrace?.route
   const grouped = new Map<string, GraphHit['edges']>()
   for (const edge of row.edges) {
@@ -86,22 +102,12 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
     list.push(edge)
     grouped.set(edge.capability, list)
   }
-  const matched = new Set(row.edges.map(edge => edge.capability.split('.').pop()))
-  const missing = result.capabilities.filter(code => !matched.has(code))
-  return <>
-    <div className="rag-score">
-      <Tag color={missing.length ? 'orange' : 'green'}>{route === 'model'
-        ? grouped.size + ' 项能力 · ' + row.edges.length + ' 条声明'
-        : route === 'related' ? '共享 ' + grouped.size + ' 项能力'
-        : '能力 ' + matched.size + ' / ' + result.capabilities.length}</Tag>
-      {row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'}
-    </div>
-    <div className="rag-source">{row.model}
-      {row.url?.startsWith('https://') && <a href={row.url} target="_blank" rel="noreferrer">商品来源 ↗</a>}
-    </div>
-    {missing.length > 0 && <p className="rag-source">未查到声明（{missing.join('、')}），是否支持仍未知。</p>}
-    {route === 'model' && !grouped.size && <p>该型号暂无已审核的能力声明。</p>}
-    {[...grouped].map(([code, edges]) => <details key={code} className="rag-declaration" open={grouped.size <= 3}>
+  const codes = [...grouped.keys()]
+  const matched = new Set(codes.map(memberCode))
+  const requested = result.capabilities
+  const missing = requested.filter(code => !matched.has(code))
+  const preview = requested.length ? requested : [...matched].filter(code => capabilityNames[code]).slice(0, 3)
+  const evidence = [...grouped].map(([code, edges]) => <details key={code} className="rag-declaration" open={grouped.size <= 3}>
       <summary>{code}{edges.length > 1 && ' · ' + edges.length + ' 条'}</summary>
       {edges.map(edge => <div key={edge.key} className="rag-edge">
         <small>预览版 {result.graph.version}</small>
@@ -112,7 +118,44 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
         {edge.url.startsWith('https://') && <a href={edge.url} target="_blank" rel="noreferrer">{edge.source ? '关联型号规格' : '规格原文'} ↗</a>}
         <small>{edge.key}</small>
       </div>)}
-    </details>)}
+    </details>)
+  const paths = <div className="rag-paths">
+    {codes.map(code => <div className="rag-path" key={code}>
+      <b>{route === 'related' ? result.graph.model : row.model}</b>
+      <span>声明 →</span>
+      <div>
+        {capabilityName(code)}<small>{code}</small>
+      </div>
+      {route === 'related' && <><span>← 声明</span><b>{row.model}</b></>}
+    </div>)}
+  </div>
+  return <>
+    <div className="rag-score">
+      <Tag color={missing.length || !codes.length ? 'orange' : 'green'}>{route === 'model'
+        ? grouped.size + ' 项能力 · ' + row.edges.length + ' 条声明'
+        : route === 'related' ? '共享 ' + grouped.size + ' 项能力'
+        : '能力匹配 ' + (requested.length - missing.length) + ' / ' + requested.length}</Tag>
+      {row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'}
+    </div>
+    <div className="rag-source">{row.model}
+      {row.url?.startsWith('https://') && <a href={row.url} target="_blank" rel="noreferrer">商品来源 ↗</a>}
+    </div>
+    {!codes.length && !requested.length && <p>该型号暂无已审核的能力声明。</p>}
+    {preview.map(code => <div className="rag-match" key={code}>
+      <span>{capabilityName(code)}</span>
+      {matched.has(code) ? <span>✓ 有规格证据</span> : <span className="rag-unknown">? 未查到声明，支持情况未知</span>}
+    </div>)}
+    {!!codes.length && <div className="rag-actions">
+      <Button type="link" size="small" onClick={() => setView('paths')}>查看关系图谱</Button>
+      <Button type="link" size="small" onClick={() => setView('evidence')}>查看原始证据</Button>
+    </div>}
+    <Drawer title={row.name} size={680} open={!!view} onClose={() => setView(undefined)}>
+      <div className="rag-source">{row.model} · {codes.length} 项能力 · {row.edges.length} 条声明</div>
+      <Tabs activeKey={view} onChange={setView} items={[
+        {key: 'paths', label: '关系图谱', children: paths},
+        {key: 'evidence', label: '原始证据', children: evidence},
+      ]} />
+    </Drawer>
   </>
 }
 
@@ -122,10 +165,10 @@ function GraphRanking({result, onTime}: {result: Result; onTime: () => void}) {
   return <section className="rag-panel">
     <div className="rag-heading">
       <h3>KG-RAG · 知识图谱</h3>
-      <Button size="small" type="link" onClick={onTime}>{result.graphTrace?.status === 'skipped' ? '已跳过图查询' : '图查询 ' + (timing.graphMs ?? 0).toFixed(1) + ' ms'} ›</Button>
+      <Button size="small" type="link" onClick={onTime}>{result.graphTrace?.status === 'skipped' ? '已跳过图查询' : '图查询 ' + (timing.graphMs ?? 0).toFixed(2) + ' ms'} ›</Button>
     </div>
-    {graphTrace?.route && <p className="rag-source"><Tag color="cyan">{routes[graphTrace.route]}</Tag>{graph.model}</p>}
-    <p className="rag-source">设备兼容性未知。能力声明仅说明该型号提供了相应接口。</p>
+    {graphTrace?.route && <p className="rag-source"><Tag color="cyan">{routes[graphTrace.route]}</Tag>{graph.model} {result.capabilities.map(capabilityName).join('、')}</p>}
+    <p className="rag-source">能力声明仅证明接口存在，设备兼容性未知。</p>
     {graph.message && <Alert type="info" showIcon title={graph.message} />}
     {graph.rows?.map((row, i) => <article key={row.id}>
       <div className="rag-title"><b>{i + 1}</b>{row.name}</div>
@@ -226,10 +269,10 @@ export function RagLab() {
     </div>
     {busy && <Alert type="info" showIcon title={building ? "正在构建向量与 BM25 索引…" : "正在检索并核对证据…"} />}
     {data && <div className="rag-grid">
-      <Ranking onTime={timing.showLatest} rows={data.vector} hybrid={false} time={'向量检索 ' + data.vectorMs + ' ms'} />
-      <Ranking onTime={timing.showLatest} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
-      <GraphRanking result={data} onTime={timing.showLatest} />
+      <Ranking onTime={() => timing.showLatest('vector')} rows={data.vector} hybrid={false} time={'向量检索 ' + data.vectorMs + ' ms'} />
+      <Ranking onTime={() => timing.showLatest('hybrid')} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
+      <GraphRanking result={data} onTime={() => timing.showLatest('graph')} />
     </div>}
-    <small>图谱支持精确型号、能力核验和关联扩展。点击能力名称查看证据。向量与 BM25 各召回最多 50 个商品。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
+    <small>图谱支持精确型号、能力核验和关联扩展。在「原始证据」中展开能力查看各通道声明。向量与 BM25 各召回最多 50 个商品。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
   </div>
 }

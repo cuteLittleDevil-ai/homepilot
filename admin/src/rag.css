@@ -58,3 +58,17 @@
 }
 .rag-declaration { margin-top: 9px; font-size: 13px; overflow-wrap: anywhere; }
 .rag-declaration summary { cursor: pointer; color: #12665f; }
+.rag-match, .rag-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; font-size: 13px; }
+.rag-match { justify-content: space-between; }
+.rag-match span + span { color: #09776d; }
+.rag-match .rag-unknown { color: #975410; }
+.rag-actions button { color: #09776d; padding-inline: 0; margin-right: 10px; }
+.rag-paths { display: grid; gap: 12px; }
+.rag-path { display: flex; align-items: center; gap: 8px; font-size: 13px; text-align: center; color: #52677d; }
+.rag-path b, .rag-path > div { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 10px; border-radius: 8px; background: #eff4fa; }
+.rag-path > div { flex: 1.4; background: #eaf8f5; border: 1px solid #a1d7d0; color: #12665f; }
+.rag-path small { display: block; margin-top: 4px; }
+@media (max-width: 530px) {
+  .rag-path { gap: 3px; font-size: 12px; }
+  .rag-path b, .rag-path > div { padding: 6px 3px; }
+}

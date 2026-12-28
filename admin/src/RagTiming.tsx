@@ -71,9 +71,17 @@ function measure(total: number, topK: number, result?: TimedResult): Run {
   ] }
 }
 
+const scopes = {
+  vector: { title: 'Vector · 向量检索', stages: ['query', 'search', 'rank'], note: '包含问题向量化和向量召回。' },
+  hybrid: { title: 'Hybrid · 混合检索新增耗时', stages: ['bm25', 'rrf'], note: '复用向量结果，仅统计 BM25 关键词排名和 RRF 融合。' },
+  graph: { title: 'KG-RAG · 图查询', stages: ['graph'], note: '仅统计图查询阶段，不含后续 PostgreSQL 证据核验。' },
+}
+type Scope = keyof typeof scopes
+
 export function useRagTiming() {
   const [runs, setRuns] = useState(loadHistory)
   const [selected, select] = useState<number>()
+  const [scope, setScope] = useState<Scope>()
   const [temporary, setTemporary] = useState(false)
   function record(total: number, topK: number, result?: TimedResult) {
     const next = [measure(total, topK, result), ...runs].slice(0, 20)
@@ -83,12 +91,12 @@ export function useRagTiming() {
   }
   const current = runs.find(r => r.at === selected)
   const panel = <>
-    <Button icon={<FieldTimeOutlined />} onClick={() => select(runs[0]?.at ?? 0)}>
+    <Button icon={<FieldTimeOutlined />} onClick={() => { setScope(undefined); select(runs[0]?.at ?? 0) }}>
       耗时链路{runs[0] && ' · ' + (runs[0].stages.length ? '' : '失败 ') + duration(runs[0].total)}
     </Button>
-    <Drawer title="检索耗时链路" size={620} open={selected !== undefined} onClose={() => select(undefined)}
-      footer={<small>{temporary ? '浏览器存储不可用，仅保留在本页。' : '本浏览器保留最近 20 次，不保存问题和检索结果。'}</small>}>
-      {runs.length === 0 ? <Empty description="完成一次检索后，可在这里查看耗时。" /> : <>
+    <Drawer title={scope ? scopes[scope].title : '检索耗时链路'} size={620} open={selected !== undefined} onClose={() => select(undefined)}
+      footer={scope ? null : <small>{temporary ? '浏览器存储不可用，仅保留在本页。' : '本浏览器保留最近 20 次，不保存问题和检索结果。'}</small>}>
+      {scope && current ? <Breakdown run={current} scope={scope} /> : runs.length === 0 ? <Empty description="完成一次检索后，可在这里查看耗时。" /> : <>
         <Select aria-label="选择检索记录" style={{width:'100%'}} value={selected} onChange={select}
           options={runs.map((r,i) => ({value:r.at,label:
             (i === 0 ? '最近 · ' : '') + new Date(r.at).toLocaleString('zh-CN',{hour12:false}) +
@@ -97,20 +105,23 @@ export function useRagTiming() {
       </>}
     </Drawer>
   </>
-  return { record, panel, showLatest: () => select(runs[0]?.at) }
+  return { record, panel, showLatest: (view: Scope) => { setScope(view); select(runs[0]?.at) } }
 }
 
-function Breakdown({run}: {run: Run}) {
+function Breakdown({run: request, scope}: {run: Run; scope?: Scope}) {
+  const stages = scope ? request.stages.filter(s => scopes[scope].stages.includes(s.name)) : request.stages
+  if (scope && !stages.length) return <Empty description="本次请求没有该阶段的计时数据。" />
+  const run = scope ? { ...request, stages, total: stages.reduce((sum, s) => sum + s.ms, 0) } : request
   const peak = run.stages.reduce<Stage | undefined>((best, s) => !best || s.ms > best.ms ? s : best, undefined)
   const share = (s: Stage) => run.total > 0 ? 100 * s.ms / run.total : 0
   return <div className="rag-trace">
     <div className="rag-trace-summary">
-      <div><small>请求总耗时</small><div className="rag-total">{duration(run.total)}</div></div>
-      {peak && <div><small>最耗时环节</small><div>{labels[peak.name]} · {share(peak).toFixed(1)}%</div></div>}
+      <div><small>{scope ? '本阶段耗时' : '请求总耗时'}</small><div className="rag-total">{duration(run.total)}</div></div>
+      {peak && stages.length > 1 && <div><small>最耗时环节</small><div>{labels[peak.name]} · {share(peak).toFixed(1)}%</div></div>}
     </div>
     {!peak ? <p>请求失败，仅记录从发起请求到收到错误的耗时。</p> : <>
-      <small>{run.model} · 快照 {run.snapshot?.slice(0,10)} · {run.vectors} 个向量 · 新建 {run.encoded}</small>
-      {run.startup && <details className="rag-startup">
+      {scope !== 'graph' && <small>{run.model} · 快照 {run.snapshot?.slice(0,10)} · {run.vectors} 个向量 · 新建 {run.encoded}</small>}
+      {!scope && run.startup && <details className="rag-startup">
         <summary>服务启动 {duration(run.startup.startupMs)} · BGE 内存增量 {run.startup.bgeDeltaMB} MB</summary>
         <p>启动时一次性加载，不计入本次请求。内存增量为加载分词器、模型及预热前后的进程常驻内存差值。</p>
         <p>模型参数 {run.startup.weightsMB} MB · 启动后进程总计 {run.startup.rssMB} MB</p>
@@ -119,14 +130,14 @@ function Breakdown({run}: {run: Run}) {
       {run.stages.map((s,i) => <div key={s.name}>
         {(s.name === 'process' || s.name === 'service') && <div className="rag-residual">其余开销 · 按各层耗时差额计算</div>}
         <div className={'rag-step' + (s === peak ? ' peak' : '')}>
-          <span>{i < run.stages.length - 3 && <small>{String(i+1).padStart(2,'0')}</small>}{labels[s.name]}</span>
+          <span>{(scope || i < run.stages.length - 3) && <small>{String(i+1).padStart(2,'0')}</small>}{labels[s.name]}</span>
           <div className="rag-track"><div style={{width:share(s)+'%'}} /></div>
           <span>{duration(s.ms)}</span>
           <span>{share(s) < 0.1 && s.ms > 0 ? '<0.1' : share(s).toFixed(1)}%</span>
         </div>
         {s.name === 'graph' && run.graphTrace && <GraphDetails trace={run.graphTrace} total={s.ms} />}
       </div>)}
-      <p><Tag color="cyan">计时范围</Tag>从发出请求到解析完结果，不含页面渲染。Hybrid 仅增加 BM25 和 RRF。</p>
+      <p><Tag color="cyan">计时范围</Tag>{scope ? scopes[scope].note : '从发出请求到解析完结果，不含页面渲染。'}</p>
     </>}
   </div>
 }
