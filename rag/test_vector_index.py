@@ -32,6 +32,13 @@ class VectorIndexTest(unittest.TestCase):
         self.assertEqual(self.search(["开关", "灯"]), ([1., 0.], 0))
         self.assertEqual(self.inputs, ["问题"])
 
+    def test_search_timing_order_on_cached_query(self):
+        self.search(["开关"])
+        marks = []
+        with closing(QdrantClient(path=self.path)) as db:
+            vector_index.search(db, "v1", ["开关"], "问题", self.encode, marks.append)
+        self.assertEqual(marks, ["scan", "sync", "query", "search"])
+
     def test_changed_text_and_model(self):
         self.search(["开关", "灯"])
         self.assertEqual(self.search(["插座", "灯"]), ([0., 0.], 1))

@@ -32,6 +32,17 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(result["vector"], result["hybrid"])
         self.assertTrue(all(r["bmRank"] is None for r in result["hybrid"]))
 
+    @patch("compare.cosine", return_value=([.9, .8, .7], 0))
+    @patch("compare.perf_counter", side_effect=[1, 2, 5, 6, 8])
+    def test_timings_are_exclusive(self, clock, cosine):
+        result = compare.compare(self.request, started=0)
+        stages = result["stages"]
+        self.assertEqual([s["name"] for s in stages],
+                         ["imports", "documents", "rank", "bm25", "rrf"])
+        self.assertEqual([s["ms"] for s in stages], [1000, 1000, 3000, 1000, 2000])
+        self.assertEqual(result["vectorMs"], 3000)
+        self.assertEqual(result["extraMs"], 3000)
+
     def test_price_is_not_an_embedding_input(self):
         before = list(compare.chunks(self.products))
         self.products[0]["priceFen"] = 9900

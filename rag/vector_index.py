@@ -18,7 +18,7 @@ def fingerprint(path):
     return digest.hexdigest()
 
 
-def search(db: QdrantClient, revision, texts, query, encode):
+def search(db: QdrantClient, revision, texts, query, encode, mark=lambda _: None):
     # Identical inputs share one vector, even across products or source URL changes.
     ids = [str(uuid5(NAMESPACE_URL, revision + ":" + text)) for text in texts]
     unique = dict(zip(ids, texts))
@@ -36,6 +36,7 @@ def search(db: QdrantClient, revision, texts, query, encode):
             break
 
     missing = [key for key in unique if key not in stored]
+    mark("scan")
     for start in range(0, len(missing), 32):
         batch = missing[start:start+32]
         vectors = encode([unique[key] for key in batch])
@@ -49,9 +50,13 @@ def search(db: QdrantClient, revision, texts, query, encode):
     if obsolete:
         db.delete(COLLECTION, points_selector=models.PointIdsList(points=list(obsolete)), wait=True)
 
-    hits = db.query_points(COLLECTION, query=encode([query])[0], limit=len(unique),
+    mark("sync")
+    query_vector = encode([query])[0]
+    mark("query")
+    hits = db.query_points(COLLECTION, query=query_vector, limit=len(unique),
                            search_params=models.SearchParams(exact=True),
                            with_payload=False, with_vectors=False).points
+    mark("search")
     scores = {hit.id: hit.score for hit in hits}
     if scores.keys() != unique.keys():
         raise RuntimeError("incomplete Qdrant results")

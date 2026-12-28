@@ -1,4 +1,9 @@
 """Local retrieval only. Both rankings use the same ordered evidence chunks."""
+from time import perf_counter
+
+# Include the heavyweight imports that run before the CLI reads stdin.
+SCRIPT_START = perf_counter()
+
 from collections import Counter
 from contextlib import closing
 from hashlib import sha256
@@ -7,7 +12,6 @@ import math
 import re
 import sys
 from pathlib import Path
-from time import perf_counter
 
 from qdrant_client import QdrantClient
 
@@ -60,15 +64,21 @@ def bm25(query, docs):
             for c, size in zip(counts, lengths)]
 
 
-def cosine(query, docs):
+def cosine(query, docs, mark):
     import torch
+    mark("torch")
     from transformers import AutoModel, AutoTokenizer
 
+    mark("transformers")
     torch.set_num_threads(4)
     path = Path(".models") / MODEL
     revision = vector_index.fingerprint(path)
+    mark("fingerprint")
     tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+    mark("tokenizer")
     model = AutoModel.from_pretrained(path, local_files_only=True, use_safetensors=True).eval()
+
+    mark("model")
 
     @torch.inference_mode()
     def encode(texts):
@@ -78,8 +88,9 @@ def cosine(query, docs):
         return torch.nn.functional.normalize(cls).tolist()
 
     with closing(QdrantClient(url="http://127.0.0.1:6333", timeout=10, trust_env=False)) as db:
+        mark("connect")
         return vector_index.search(db, revision, [d["text"] for d in docs],
-                                   "为这个句子生成表示以用于检索相关文章：" + query, encode)
+                                   "为这个句子生成表示以用于检索相关文章：" + query, encode, mark)
 
 
 def rank(docs, scores, positive=False):
@@ -91,18 +102,30 @@ def rank(docs, scores, positive=False):
     return {key: (r, i) for r, (key, i) in enumerate(best.items(), 1)}
 
 
-def compare(request):
+def compare(request, started=None):
+    stages = []
+    last = perf_counter() if started is None else started
+
+    def mark(name):
+        nonlocal last
+        now = perf_counter()
+        stages.append(dict(name=name, ms=(now - last) * 1000))
+        last = now
+        return now
+
+    mark("imports")
     query, products, k = request["query"], request["products"], request["topK"]
     docs = list(chunks(products))
     if not docs or not query.strip() or not 1 <= k <= 10:
         raise ValueError("invalid dataset, query or topK")
     snapshot = sha256(json.dumps(docs, sort_keys=True).encode()).hexdigest()
-    start = perf_counter()
-    dense, encoded = cosine(query, docs)
+    start = mark("documents")
+    dense, encoded = cosine(query, docs, mark)
     vector = rank(docs, dense)
-    middle = perf_counter()
+    middle = mark("rank")
     sparse = bm25(query, docs)
     lexical = rank(docs, sparse, positive=True)
+    mark("bm25")
     rows = []
     for key, (vr, i) in vector.items():
         br, j = lexical.get(key, (None, None))
@@ -111,12 +134,13 @@ def compare(request):
                          bmDoc=docs[j] if br and i != j else None,
                          rrf=1/(60+vr) + (1/(60+br) if br else 0)))
     hybrid = sorted(rows, key=lambda row: -row["rrf"])
-    end = perf_counter()
-    return dict(snapshot=snapshot, model=MODEL, count=len(products), chunks=len(docs),
+    end = mark("rrf")
+    return dict(stages=stages, snapshot=snapshot, model=MODEL, count=len(products), chunks=len(docs),
                 vectors=len({d["text"] for d in docs}), encoded=encoded,
                 vector=rows[:k], hybrid=hybrid[:k], vectorMs=round(1000*(middle-start)),
                 extraMs=round(1000*(end-middle), 2))
 
 
 if __name__ == "__main__":
-    json.dump(compare(json.load(sys.stdin)), sys.stdout, allow_nan=False)
+    result = compare(json.load(sys.stdin), SCRIPT_START)
+    json.dump(result, sys.stdout, allow_nan=False)

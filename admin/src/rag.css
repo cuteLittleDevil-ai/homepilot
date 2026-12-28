@@ -19,3 +19,21 @@
 }
 .rag-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .rag-heading h3 { margin: 0; }
+.rag-examples > .ant-btn:last-of-type { margin-left: auto; color: #09776d; }
+.rag-trace { color: #20384f; font-variant-numeric: tabular-nums; }
+.rag-trace-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 38px; padding: 14px 18px; margin: 16px 0 10px; background: #f2f7fb; border-radius: 10px; font-weight: 600; }
+.rag-total { font-size: 24px; line-height: 1.25; }
+.rag-trace > small { display: block; margin-bottom: 12px; }
+.rag-step { display: grid; grid-template-columns: 176px 1fr 78px 56px; align-items: center; gap: 8px; padding: 5px; font-size: 13px; }
+.rag-step small { color: #71839a; font-size: 11px; margin-right: 10px; }
+.rag-step span:not(:first-child) { text-align: right; }
+.rag-track { height: 8px; background: #edf2f7; border-radius: 4px; overflow: hidden; }
+.rag-track div { height: 100%; min-width: 1px; border-radius: inherit; background: #16978b; }
+.rag-step.peak { background: #fff6e7; color: #984600; font-weight: 600; border-radius: 5px; }
+.rag-step.peak .rag-track div { background: #e78926; }
+.rag-residual { border-top: 1px solid #e7edf3; padding: 12px 0 4px; margin-top: 8px; color: #61748b; font-size: 12px; }
+.rag-trace p { font-size: 13px; line-height: 1.8; color: #52677d; }
+@media (max-width: 530px) {
+  .rag-step { grid-template-columns: 1fr 74px 45px; gap: 4px; font-size: 12px; }
+  .rag-track { display: none; }
+}

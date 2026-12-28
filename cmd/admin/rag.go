@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -36,6 +37,7 @@ select coalesce(json_agg(json_build_object(
 var ragSlot = make(chan struct{}, 1)
 
 func (s server) compareRAG(c *gin.Context) {
+	started := time.Now()
 	var req struct {
 		Query    string          `json:"query"`
 		TopK     int             `json:"topK"`
@@ -53,10 +55,12 @@ func (s server) compareRAG(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	sqlStart := time.Now()
 	if err := s.db.QueryRow(ctx, ragDataset).Scan(&req.Products); err != nil {
 		fail(c, err)
 		return
 	}
+	sqlTime := time.Since(sqlStart)
 	if string(req.Products) == "[]" {
 		c.JSON(422, gin.H{"error": "暂无已审核且已确认的商品，请先完成商品审核"})
 		return
@@ -70,14 +74,24 @@ func (s server) compareRAG(c *gin.Context) {
 	cmd := exec.CommandContext(ctx, ".venv/bin/python", "-B", "rag/compare.py")
 	cmd.Env = append(os.Environ(), "HF_HUB_OFFLINE=1", "TOKENIZERS_PARALLELISM=false")
 	cmd.Stdin = bytes.NewReader(input)
+	procStart := time.Now()
 	result, err := cmd.Output()
+	procTime := time.Since(procStart)
 	if ctx.Err() != nil {
 		c.JSON(504, gin.H{"error": "本地检索超时，请缩小数据集或检查模型环境"})
 		return
 	}
-	if err != nil || !json.Valid(result) {
+	var response map[string]json.RawMessage
+	if err != nil || json.Unmarshal(result, &response) != nil || response["stages"] == nil {
 		c.JSON(503, gin.H{"error": "本地检索失败，请检查 Python 依赖和 BGE 模型，并确认 Docker 中的 Qdrant 已启动（127.0.0.1:6333）"})
 		return
 	}
-	c.Data(200, "application/json", result)
+	// Child stages are nested in the process time. Keep the residual separate:
+	// interpreter startup, stdin/stdout transfer and process teardown.
+	response["timing"], _ = json.Marshal(gin.H{
+		"sqlMs":     sqlTime.Seconds() * 1000,
+		"processMs": procTime.Seconds() * 1000,
+		"serverMs":  time.Since(started).Seconds() * 1000,
+	})
+	c.JSON(200, response)
 }

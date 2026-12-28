@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Alert, Button, Input, Select, Tag } from 'antd'
 import { SearchOutlined } from '@ant-design/icons'
 import { api } from './api'
+import { useRagTiming, type TimedResult } from './RagTiming'
 import './rag.css'
 
 type Evidence = {
@@ -21,9 +22,8 @@ type Hit = {
   bmScore: number | null
   rrf: number
 }
-type Result = {
-  model: string; snapshot: string; count: number; chunks: number
-  vectors: number; encoded: number
+type Result = TimedResult & {
+  count: number; chunks: number
   vectorMs: number; extraMs: number; vector: Hit[]; hybrid: Hit[]
 }
 const examples = ['哪些开关可以查看用电量？', 'xiaomi.switch.pro3', '人体存在状态', '哪些设备支持双击？']
@@ -39,11 +39,11 @@ function Source({doc}: {doc: Evidence}) {
   </div>
 }
 
-function Ranking({rows, hybrid, time}: {rows: Hit[]; hybrid: boolean; time: string}) {
+function Ranking({rows, hybrid, time, onTime}: {rows: Hit[]; hybrid: boolean; time: string; onTime: () => void}) {
   return <section className="rag-panel">
     <div className="rag-heading">
       <h3>{hybrid ? 'Hybrid · 混合检索' : 'Vector · 纯向量'}</h3>
-      <small>{time}</small>
+      <Button size="small" type="link" onClick={onTime}>{time} ›</Button>
     </div>
     {rows.map((hit, i) => {
       const change = hit.vectorRank - i - 1
@@ -67,6 +67,7 @@ function Ranking({rows, hybrid, time}: {rows: Hit[]; hybrid: boolean; time: stri
 }
 
 export function RagLab() {
+  const timing = useRagTiming()
   const [query, setQuery] = useState(examples[0])
   const [topK, setTopK] = useState(5)
   const [data, setData] = useState<Result>()
@@ -82,9 +83,13 @@ export function RagLab() {
     setBusy(true)
     setData(undefined)
     setError('')
+    const start = performance.now()
     try {
-      setData(await api<Result>('rag/compare', { query, topK }))
+      const result = await api<Result>('rag/compare', { query, topK })
+      setData(result)
+      timing.record(performance.now() - start, topK, result)
     } catch (e) {
+      timing.record(performance.now() - start, topK)
       setError((e as Error).message)
     } finally {
       setBusy(false)
@@ -102,7 +107,7 @@ export function RagLab() {
           disabled={!query.trim()} onClick={run}>开始对比</Button>
       </div>
       <div className="rag-examples"><small>示例</small>{examples.map(q =>
-        <Button key={q} size="small" type="text" disabled={busy} onClick={() => edit(q)}>{q}</Button>)}</div>
+        <Button key={q} size="small" type="text" disabled={busy} onClick={() => edit(q)}>{q}</Button>)}{timing.panel}</div>
     </div>
     {error && <Alert type="error" showIcon title={error} />}
     <div className="rag-meta">
@@ -113,8 +118,8 @@ export function RagLab() {
     </div>
     {busy && <Alert type="info" showIcon title="正在本地加载模型、同步向量索引并计算排名…" />}
     {data && <div className="rag-grid">
-      <Ranking rows={data.vector} hybrid={false} time={'含模型加载 ' + data.vectorMs + ' ms'} />
-      <Ranking rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
+      <Ranking onTime={timing.showLatest} rows={data.vector} hybrid={false} time={'含模型加载 ' + data.vectorMs + ' ms'} />
+      <Ranking onTime={timing.showLatest} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
     </div>}
     <small>两路均按商品去重。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
   </div>
