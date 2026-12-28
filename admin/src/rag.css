@@ -45,3 +45,14 @@
 .rag-startup div { display: flex; justify-content: space-between; padding: 2px 0; }
 .rag-startup p { margin: 8px 0; }
 .rag-index { margin-top: 16px; padding-top: 16px; border-top: 1px solid #e7edf3; color: #465c76; }
+.rag-graph-trace { margin: 4px 0 8px 22px; padding: 10px 14px; border-left: 3px solid #16978b; background: #f3f9f9; border-radius: 6px; font-size: 13px; }
+.rag-graph-trace summary { cursor: pointer; font-weight: 600; color: #12665f; }
+.rag-graph-trace small { display: block; margin: 6px 0; color: #52677d; font-size: 12px; }
+.rag-graph-counts { margin-bottom: 6px; }
+.rag-graph-step { display: grid; align-items: center; gap: 8px; padding: 3px 0; grid-template-columns: 202px 1fr 80px; }
+.rag-graph-step span:last-child { text-align: right; }
+.rag-graph-step .rag-track { height: 5px; background: #dce9ed; }
+@media (max-width: 530px) {
+  .rag-graph-trace { margin-left: 0; }
+  .rag-graph-step { grid-template-columns: 1fr 72px; }
+}

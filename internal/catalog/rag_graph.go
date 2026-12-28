@@ -13,7 +13,8 @@ import (
 
 // CapabilityPaths returns only cited declarations. A channel repeated on several
 // switches contributes once per capability code to the coverage score.
-func CapabilityPaths(ctx context.Context, version int64, snapshot string, codes, hybrid []string, limit int) ([]map[string]any, error) {
+func CapabilityPaths(ctx context.Context, version int64, snapshot string, codes, hybrid []string, limit int, begin func(string)) ([]map[string]any, error) {
+	begin("driver")
 	driver, err := graphDriver()
 	if err != nil {
 		return nil, err
@@ -21,7 +22,10 @@ func CapabilityPaths(ctx context.Context, version int64, snapshot string, codes,
 	defer driver.Close(ctx)
 	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: graphDatabase, AccessMode: neo4j.AccessModeRead})
 	defer session.Close(ctx)
-	return neo4j.ExecuteRead(ctx, session, func(tx neo4j.ManagedTransaction) ([]map[string]any, error) {
+	begin("transaction")
+	rows, err := neo4j.ExecuteRead(ctx, session, func(tx neo4j.ManagedTransaction) ([]map[string]any, error) {
+		begin("snapshot")
+		defer begin("finish")
 		ready, err := tx.Run(ctx, `CYPHER 25 MATCH (e:Evidence {version:$v,kind:'rag-product',locator:$snapshot}) RETURN e LIMIT 1`, map[string]any{"v": version, "snapshot": snapshot})
 		if err != nil {
 			return nil, err
@@ -35,6 +39,7 @@ func CapabilityPaths(ctx context.Context, version int64, snapshot string, codes,
 		if _, err = ready.Consume(ctx); err != nil {
 			return nil, err
 		}
+		begin("paths")
 		res, err := tx.Run(ctx, `CYPHER 25
  MATCH (m:Model {version:$v})-[r:DECLARES {version:$v}]->(a:Capability {version:$v})
  WHERE last(split(a.capabilityId,'.')) IN $codes
@@ -51,12 +56,14 @@ func CapabilityPaths(ctx context.Context, version int64, snapshot string, codes,
 		if err != nil {
 			return nil, err
 		}
+		begin("records")
 		rows := make([]map[string]any, 0, limit)
 		for res.Next(ctx) {
 			rows = append(rows, res.Record().AsMap())
 		}
 		return rows, res.Err()
 	})
+	return rows, err
 }
 
 var ErrPreviewMissing = errors.New("preview snapshot not built")

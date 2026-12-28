@@ -83,7 +83,7 @@ function GraphRanking({result, onTime}: {result: Result; onTime: () => void}) {
   return <section className="rag-panel">
     <div className="rag-heading">
       <h3>KG-RAG · 知识图谱</h3>
-      <Button size="small" type="link" onClick={onTime}>图查询 {(timing.graphMs ?? 0).toFixed(1)} ms ›</Button>
+      <Button size="small" type="link" onClick={onTime}>{result.graphTrace?.status === 'skipped' ? '已跳过图查询' : '图查询 ' + (timing.graphMs ?? 0).toFixed(1) + ' ms'} ›</Button>
     </div>
     <p className="rag-source">设备兼容性未知。能力声明仅说明该型号提供了相应接口。</p>
     {graph.message && <Alert type="info" showIcon title={graph.message} />}

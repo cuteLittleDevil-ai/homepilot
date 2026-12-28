@@ -173,6 +173,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 		return
 	}
 	graphStart := time.Now()
+	trace := graphTrace{Status: "ok", since: graphStart, phase: "prepare"}
 	var snapshot string
 	json.Unmarshal(response["snapshot"], &snapshot)
 	version, graphErr := catalog.PreviewVersion(snapshot)
@@ -190,7 +191,9 @@ func (s server) runRAG(c *gin.Context, path string) {
 		}
 		var codes []string
 		json.Unmarshal(response["capabilities"], &codes)
+		trace.Codes = len(codes)
 		if len(codes) == 0 {
+			trace.Status = "skipped"
 			graph["message"] = "未识别到明确的能力条件。可尝试「双击和用电量」。"
 		} else if graphErr == nil {
 			var hits []struct{ Doc struct{ ID string } }
@@ -199,10 +202,18 @@ func (s server) runRAG(c *gin.Context, path string) {
 			for i, h := range hits {
 				ids[i] = h.Doc.ID
 			}
-			rows, e := catalog.CapabilityPaths(ctx, version, snapshot, codes, ids, req.TopK)
+			trace.Hybrid = len(ids)
+			rows, e := catalog.CapabilityPaths(ctx, version, snapshot, codes, ids, req.TopK, trace.begin)
+			trace.begin("merge")
 			graphErr = e
 			if e == nil {
+				trace.Products = len(rows)
 				for _, row := range rows {
+					edges, _ := row["edges"].([]any)
+					trace.Edges += len(edges)
+					if row["hybridRank"] == nil {
+						trace.Added++
+					}
 					id, _ := row["id"].(string)
 					digest, _ := row["digest"].(string)
 					if id == "" || digest == "" || (expected[id] != "" && expected[id] != digest) {
@@ -214,20 +225,26 @@ func (s server) runRAG(c *gin.Context, path string) {
 				}
 				graph["rows"] = rows
 				if len(rows) == 0 {
+					trace.Status = "empty"
 					graph["message"] = "此快照没有匹配的能力声明。"
 				}
 			}
 		}
 	}
 	if errors.Is(graphErr, catalog.ErrPreviewMissing) {
+		trace.Status = "missing"
 		graph["message"] = "当前快照尚未建图，请点击「构建索引」。"
 	} else if graphErr != nil {
+		trace.Status = "failed"
 		slog.Warn("RAG 预览图不可用", "errorType", fmt.Sprintf("%T", graphErr))
 		graph["message"] = "图谱不可用，请检查 Neo4j 和图类型后重新构建索引。"
 	}
 	response["graph"], _ = json.Marshal(graph)
-	graphTime := time.Since(graphStart)
+	trace.begin("")
+	graphTime := trace.since.Sub(graphStart)
 	if path == "/search" {
+		trace.Version = fmt.Sprint(version)
+		response["graphTrace"], _ = json.Marshal(trace)
 		sqlStart := time.Now()
 		ids := make([]string, 0, len(expected))
 		for id := range expected {
@@ -307,4 +324,30 @@ func (s server) indexStatus(c *gin.Context) {
 	}
 	result.Queue = queue
 	c.JSON(200, result)
+}
+
+// Each boundary closes the preceding interval. Neo4j retries append to the
+// sequence, so the children cover the graph stage exactly once.
+type graphTrace struct {
+	Status   string      `json:"status"`
+	Version  string      `json:"version"`
+	Codes    int         `json:"codes"`
+	Hybrid   int         `json:"hybrid"`
+	Products int         `json:"products"`
+	Edges    int         `json:"edges"`
+	Added    int         `json:"added"`
+	Steps    []graphStep `json:"steps"`
+	phase    string
+	since    time.Time
+}
+
+type graphStep struct {
+	Name string  `json:"name"`
+	MS   float64 `json:"ms"`
+}
+
+func (t *graphTrace) begin(name string) {
+	now := time.Now()
+	t.Steps = append(t.Steps, graphStep{t.phase, now.Sub(t.since).Seconds() * 1000})
+	t.since, t.phase = now, name
 }

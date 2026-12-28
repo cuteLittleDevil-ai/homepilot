@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
 )
@@ -151,5 +152,24 @@ func TestRAGOutbox(t *testing.T) {
 	run()
 	if calls != 2 {
 		t.Fatal("expected exactly one revocation", calls)
+	}
+}
+
+func TestRAGGraphTrace(t *testing.T) {
+	start := time.Now()
+	trace := graphTrace{since: start, phase: "prepare"}
+	for _, phase := range []string{"driver", "transaction", "snapshot", "finish", "snapshot", "finish", "merge", ""} {
+		trace.begin(phase)
+	}
+	var total float64
+	for i, name := range []string{"prepare", "driver", "transaction", "snapshot", "finish", "snapshot", "finish", "merge"} {
+		step := trace.Steps[i]
+		if step.Name != name || step.MS < 0 {
+			t.Fatal(step)
+		}
+		total += step.MS
+	}
+	if diff := total - trace.since.Sub(start).Seconds()*1000; diff > 1e-6 || diff < -1e-6 {
+		t.Fatal(diff)
 	}
 }

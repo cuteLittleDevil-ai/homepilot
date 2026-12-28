@@ -3,24 +3,31 @@ import { Button, Drawer, Empty, Select, Tag } from 'antd'
 import { FieldTimeOutlined } from '@ant-design/icons'
 
 type Stage = { name: string; ms: number }
+type GraphTrace = {
+  status: 'ok' | 'empty' | 'skipped' | 'missing' | 'failed'
+  version: string; codes: number; hybrid: number; products: number; edges: number; added: number
+  steps: Stage[]
+}
 type Startup = {
   startupMs: number; stages: Stage[]
   bgeDeltaMB: number; weightsMB: number; rssMB: number
 }
 export type TimedResult = {
+  graphTrace?: GraphTrace
   startup: Startup
   timing: { sqlMs: number; serviceMs: number; serverMs: number; graphMs?: number }
   stages: Stage[]
   snapshot: string; model: string; encoded: number; vectors: number
 }
 type Run = {
+  graphTrace?: GraphTrace
   at: number; total: number; topK: number; stages: Stage[]
   startup?: Startup; snapshot?: string; model?: string; encoded?: number; vectors?: number
 }
 const key = 'homepilot.rag.timings.v1'
 const labels: Record<string, string> = {
-  graph: 'Neo4j 能力路径与排序',
-  sql: 'PostgreSQL 取数', verify: 'PostgreSQL 批量核对证据', imports: 'Python 依赖与输入', documents: '生成文本与快照',
+  graph: '知识图谱 · KG-RAG',
+  sql: 'PostgreSQL 取数', verify: 'PostgreSQL 核验证据', imports: 'Python 依赖与输入', documents: '生成文本与快照',
   service: '检索服务通信与处理', warmup: 'BGE 推理预热', torch: '加载 PyTorch', transformers: '加载 Transformers', fingerprint: '计算模型指纹',
   tokenizer: '加载分词器', model: '加载 BGE 模型', connect: '连接 Qdrant',
   scan: '检查向量索引', sync: '增量编码与同步', query: '问题向量化',
@@ -35,6 +42,9 @@ function loadHistory(): Run[] {
     const saved = JSON.parse(localStorage.getItem(key) || '[]')
     if (Array.isArray(saved)) return saved.filter(r => Number.isFinite(r?.at) &&
       Number.isFinite(r.total) && Array.isArray(r.stages) &&
+      (!r.graphTrace || (Array.isArray(r.graphTrace.steps) && typeof r.graphTrace.version === 'string' &&
+        [r.graphTrace.codes, r.graphTrace.hybrid, r.graphTrace.products, r.graphTrace.edges, r.graphTrace.added].every(Number.isFinite) &&
+        r.graphTrace.steps.every((s: Stage) => typeof s?.name === 'string' && Number.isFinite(s.ms)))) &&
       (!r.startup || (Number.isFinite(r.startup.startupMs) && Array.isArray(r.startup.stages) &&
         r.startup.stages.every((s: Stage) => typeof s?.name === 'string' && Number.isFinite(s.ms)))) &&
       r.stages.every((s: Stage) => typeof s?.name === 'string' && Number.isFinite(s.ms))).slice(0, 20)
@@ -48,8 +58,8 @@ function measure(total: number, topK: number, result?: TimedResult): Run {
   const { sqlMs, serviceMs, serverMs, graphMs = 0 } = result.timing
   const { snapshot, model, encoded, vectors } = result
   const pythonMs = result.stages.reduce((sum, s) => sum + s.ms, 0)
-  return { ...base, startup: result.startup, snapshot, model, encoded, vectors, stages: [
-    ...result.stages, ...(graphMs ? [{ name: 'graph', ms: graphMs }] : []), { name: 'verify', ms: sqlMs },
+  return { ...base, graphTrace: result.graphTrace, startup: result.startup, snapshot, model, encoded, vectors, stages: [
+    ...result.stages, ...(graphMs || result.graphTrace ? [{ name: 'graph', ms: graphMs }] : []), { name: 'verify', ms: sqlMs },
     { name: 'service', ms: Math.max(0, serviceMs - pythonMs) },
     { name: 'go', ms: Math.max(0, serverMs - sqlMs - serviceMs - graphMs) },
     { name: 'browser', ms: Math.max(0, total - serverMs) },
@@ -78,7 +88,7 @@ export function useRagTiming() {
           options={runs.map((r,i) => ({value:r.at,label:
             (i === 0 ? '最近 · ' : '') + new Date(r.at).toLocaleString('zh-CN',{hour12:false}) +
             ' · Top ' + r.topK + ' · ' + duration(r.total) + (r.stages.length ? '' : ' · 失败')}))} />
-        {current && <Breakdown run={current} />}
+        {current && <Breakdown key={current.at} run={current} />}
       </>}
     </Drawer>
   </>
@@ -109,8 +119,40 @@ function Breakdown({run}: {run: Run}) {
           <span>{duration(s.ms)}</span>
           <span>{share(s) < 0.1 && s.ms > 0 ? '<0.1' : share(s).toFixed(1)}%</span>
         </div>
+        {s.name === 'graph' && run.graphTrace && <GraphDetails trace={run.graphTrace} total={s.ms} />}
       </div>)}
       <p><Tag color="cyan">计时范围</Tag>从发出请求到解析完结果，不含页面渲染。Hybrid 仅增加 BM25 和 RRF。</p>
     </>}
   </div>
+}
+
+const graphLabels: Record<string, string> = {
+  prepare: '整理能力条件与 Hybrid 名次', driver: '创建驱动与只读会话',
+  transaction: '连接 Neo4j，开启读事务', snapshot: '核对图版本与快照',
+  paths: '提交能力路径与排序查询', records: '读取并解析返回记录',
+  finish: '结束事务与资源处理', merge: '整理图谱响应与待核验证据',
+}
+const graphStates = {
+  ok: '查询完成', empty: '未命中能力声明', skipped: '未识别到明确能力，跳过 Neo4j',
+  missing: '快照尚未建图', failed: '图谱调用失败',
+}
+function GraphDetails({trace, total}: {trace: GraphTrace; total: number}) {
+  const success = trace.status === 'ok'
+  const slowest = trace.steps.reduce((best, step) => Math.max(best, step.ms), 0)
+  return <details className="rag-graph-trace" open>
+    <summary>图谱调用过程 · {graphStates[trace.status]}</summary>
+    {trace.status !== 'skipped' && <>
+      <small>预览版 {trace.version} · {trace.codes} 项能力 · Hybrid 前 {trace.hybrid} 名</small>
+      {success && <div className="rag-graph-counts">命中 {trace.products} 件商品 · {trace.edges} 条声明 · 图谱额外召回 {trace.added} 件</div>}
+    </>}
+    {trace.steps.map((step, i) => <div key={i} className="rag-graph-step">
+      <span>{graphLabels[step.name] ?? step.name}</span>
+      <div className="rag-track"><div style={{width: (total ? step.ms / total * 100 : 0) + '%',
+        background: step.ms === slowest ? '#d47a19' : undefined}} /></div>
+      <span>{duration(step.ms)}</span>
+    </div>)}
+    {trace.steps.some(step => step.name === 'paths') &&
+      <small>型号 → 声明能力（DECLARES）→ 按证据 ID 核对同一型号的引用（CITES）。按能力覆盖数排序，同分参考 Hybrid 名次。</small>}
+    <small>分项已计入图谱总耗时。{trace.status !== 'skipped' && '驱动按需读取结果，查询执行时间可能分布在提交和读取两步。'}</small>
+  </details>
 }
