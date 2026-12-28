@@ -79,6 +79,7 @@ func (s server) routes(addr string) http.Handler {
 	r.POST("/api/publish", s.publish)
 	r.POST("/api/sync", s.sync)
 	r.GET("/api/graph", s.graph)
+	r.POST("/api/rag/compare", s.compareRAG)
 	r.GET("/api/releases", s.releases)
 	r.GET("/api/items", s.items)
 	r.GET("/api/detail/:batch", s.detail)

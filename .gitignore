@@ -45,3 +45,7 @@ go.work.sum
 
 # Local Go binaries built by Make
 /bin/
+
+# Local retrieval runtime and model weights
+/.venv/
+/.models/

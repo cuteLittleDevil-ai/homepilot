@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 const GraphView = lazy(() => import('./GraphView'))
 import { MiShop, hasClue, type Snapshot } from './MiShop'
 import { SchedulePanel } from './SchedulePanel'
+import { RagLab } from './RagLab'
 import { Releases } from './Releases'
 import { categoryName } from './categories'
 import { Devices } from './Devices'
@@ -17,6 +18,7 @@ import {
   DatabaseOutlined,
   ControlOutlined,
   AuditOutlined,
+  ExperimentOutlined,
   ReloadOutlined,
   HomeFilled,
 } from '@ant-design/icons'
@@ -191,6 +193,13 @@ const pages = [
         <GraphView key={rev} />
       </Suspense>
     ),
+  },
+  {
+    id: 'rag',
+    title: 'RAG 实验室',
+    icon: ExperimentOutlined,
+    hint: '用同一批已审核商品，对比纯向量和混合检索的召回结果',
+    view: (rev: number) => <RagLab key={rev} />,
   },
 ]
 function Shell() {

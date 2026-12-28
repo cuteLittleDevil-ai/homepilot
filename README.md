@@ -137,6 +137,29 @@ go run ./cmd/admin
 
 「知识图谱」可搜索规格、切换版本和能力类型，点击节点查看通道、权限与来源。采集预览来自 PostgreSQL，包含待审核资料，排除拒绝及撤销记录。正式视图从 Neo4j 读取所选 ready 版本的声明与证据，默认只选当前版本。没有可用的当前图时明确显示采集预览。图中每个声明按服务实例、成员类型和编号分别显示。
 
+### RAG 实验室
+
+启动 PostgreSQL 并准备已审核且已确认的商品。实验室只读采集区，未关联商品使用商品名称、SKU 和商城规格 ID，已关联商品使用国行映射、技术型号和已审核的 MIoT 声明。没有发布版本也能运行。检索不会发布数据或写入图谱。
+
+首次使用需要 Python 3.11 和本地 BGE 中文模型。从本机已有的 bge-small-zh-v1.5 目录复制完整的分词器、配置和 model.safetensors 到项目根目录下的 `.models/bge-small-zh-v1.5/`。在项目根目录执行以下命令，已有虚拟环境时跳过第一行。
+
+```sh
+uv venv --python 3.11 .venv
+uv pip install -r rag/requirements.txt
+make run
+```
+
+打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，选择示例或输入问题，点击「开始对比」。模型权重和虚拟环境不入 Git。Go 后台通过标准输入将同一批资料交给本地 Python 进程。模型缺失时返回错误，不调用云端服务。
+
+每个商品生成一条基础文本，每项能力另生成一条带商品标识的文本。部分能力附有中文检索别名，仅供匹配。两路各自按商品保留得分最高的文本，Vector 按 BGE 向量余弦相似度排序，Hybrid 用 RRF 合并向量和 BM25 排名（常数 60）。BM25 使用中文相邻双字和完整英文型号，无命中时不贡献分数。并列时保留向量次序。检索只展示候选与来源，不生成购买建议。
+
+每次查询重新读取并编码文本。页面显示内容摘要，便于判断两次数据是否相同，不保存历史快照。Vector 耗时含模型加载和文档编码，Hybrid 展示复用向量后的额外开销，两者均不含数据库和浏览器耗时。当前适合小规模实验。后续阶段见 [路线图](ROADMAP.md)。
+
+```sh
+.venv/bin/python -B -m unittest discover -s rag
+go test ./cmd/admin -run 'TestRAG|TestLocalOnly'
+```
+
 ### 本地验证
 
 运行 `go test ./...` 和 `go vet ./...`。跨库只读核对仅在已准备好的隔离测试环境运行，需两个已同步版本，PostgreSQL 和 Neo4j 分别映射到本机 25432 和 27687，认证方式与本地开发库一致。仅为测试命令设置 `HOMEPILOT_ISOLATED=1 go test ./internal/catalog -run TestIsolatedGraphVersions -count=1`。该环境变量也会让命令行工具和后台切到上述隔离端口，不要全局设置。

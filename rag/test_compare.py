@@ -1,0 +1,43 @@
+import unittest
+from unittest.mock import patch
+
+import compare
+
+
+class CompareTest(unittest.TestCase):
+    def setUp(self):
+        member = dict(key="1", service="switch", kind="event", code="double-click", url="https://example.org")
+        self.products = [
+            dict(id="1", name="开关", sku="X01", model="a.b", url="", members=[member]),
+            dict(id="2", name="插座", sku="X02", model="c.d", url="", members=[]),
+        ]
+        self.request = dict(query="x02", topK=2, products=self.products)
+
+    @patch("compare.cosine", return_value=[.9, .8, .7])
+    def test_fusion_and_distinct_products(self, _):
+        result = compare.compare(self.request)
+        self.assertEqual([r["doc"]["id"] for r in result["vector"]], ["1", "2"])
+        best = result["hybrid"][0]
+        self.assertEqual(best["doc"]["id"], "2")
+        self.assertAlmostEqual(best["rrf"], 1/61 + 1/62)
+        self.assertIsNone(result["hybrid"][1]["bmRank"])
+        other = compare.compare(dict(self.request, query="双击", topK=1))
+        self.assertEqual(result["snapshot"], other["snapshot"])
+        self.assertEqual(len(other["hybrid"]), 1)
+        self.assertEqual(other["hybrid"][0]["bmDoc"]["member"]["code"], "double-click")
+
+    @patch("compare.cosine", return_value=[.1, .1, .1])
+    def test_no_keyword_hit(self, _):
+        result = compare.compare(dict(self.request, query="ZZZZ"))
+        self.assertEqual(result["vector"], result["hybrid"])
+        self.assertTrue(all(r["bmRank"] is None for r in result["hybrid"]))
+
+    def test_empty_and_invalid(self):
+        for change in [dict(products=[]), dict(query=" "), dict(topK=0), dict(topK=11)]:
+            with self.assertRaises(ValueError):
+                compare.compare(dict(self.request, **change))
+
+    @patch("compare.cosine", side_effect=OSError("model unavailable"))
+    def test_no_silent_fallback(self, _):
+        with self.assertRaises(OSError):
+            compare.compare(self.request)
