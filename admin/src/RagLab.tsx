@@ -25,7 +25,7 @@ type Result = {
   model: string; snapshot: string; count: number; chunks: number
   vectorMs: number; extraMs: number; vector: Hit[]; hybrid: Hit[]
 }
-const examples = ['哪些开关可以查看用电量？', 'XMQBKG05LM', '人体存在状态', '哪些设备支持双击？']
+const examples = ['哪些开关可以查看用电量？', 'xiaomi.switch.pro3', '人体存在状态', '哪些设备支持双击？']
 
 function Source({doc}: {doc: Evidence}) {
   const url = doc.member?.url || doc.url
