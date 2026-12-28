@@ -48,9 +48,8 @@ function measure(total: number, topK: number, result?: TimedResult): Run {
   const { snapshot, model, encoded, vectors } = result
   const pythonMs = result.stages.reduce((sum, s) => sum + s.ms, 0)
   return { ...base, startup: result.startup, snapshot, model, encoded, vectors, stages: [
-    ...result.stages,
+    ...result.stages, { name: 'verify', ms: sqlMs },
     { name: 'service', ms: Math.max(0, serviceMs - pythonMs) },
-    { name: 'verify', ms: sqlMs },
     { name: 'go', ms: Math.max(0, serverMs - sqlMs - serviceMs) },
     { name: 'browser', ms: Math.max(0, total - serverMs) },
   ] }

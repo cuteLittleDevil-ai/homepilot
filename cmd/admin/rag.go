@@ -222,3 +222,37 @@ func hitVersions(response map[string]json.RawMessage, k int) (map[string]string,
 	}
 	return versions, nil
 }
+
+func (s server) indexStatus(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	defer cancel()
+	var queue json.RawMessage
+	if s.autoRAG {
+		err := s.db.QueryRow(ctx, `select json_build_object(
+ 'pending',count(*) filter(where processed_at is null),
+ 'retrying',count(*) filter(where processed_at is null and attempts>0),
+ 'last', (select json_build_object('at',processed_at,'ms',duration_ms)
+ from catalog.rag_outbox where processed_at is not null order by processed_at desc limit 1))
+ from catalog.rag_outbox`).Scan(&queue)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ragURL+"/index", nil)
+	resp, err := ragHTTP.Do(req)
+	var result struct {
+		Index json.RawMessage `json:"index"`
+		Busy  bool            `json:"busy"`
+		Queue json.RawMessage `json:"queue"`
+	}
+	if err == nil {
+		defer resp.Body.Close()
+	}
+	if err != nil || resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&result) != nil || result.Index == nil {
+		c.JSON(503, gin.H{"error": "无法读取索引状态，请检查检索服务"})
+		return
+	}
+	result.Queue = queue
+	c.JSON(200, result)
+}

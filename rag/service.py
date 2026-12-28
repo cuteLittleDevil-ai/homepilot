@@ -194,3 +194,9 @@ def search(body: Search):
 @app.post("/sync")
 def sync(body: Sync):
     return retrieve(body)
+
+
+@app.get("/index")
+def index_status():
+    active = app.state.runtime.index.active
+    return {"index": active["stats"] if active else None, "busy": slot.locked()}

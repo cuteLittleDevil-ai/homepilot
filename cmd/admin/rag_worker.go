@@ -19,11 +19,6 @@ func lockIndex(ctx context.Context, tx pgx.Tx) (bool, error) {
 }
 
 func (s server) watchRAG(ctx context.Context) {
-	var installed bool
-	if err := s.db.QueryRow(ctx, "select to_regclass('catalog.rag_outbox') is not null").Scan(&installed); err != nil || !installed {
-		slog.Warn("检索自动同步未启动，请检查数据库及 002_rag_outbox.sql")
-		return
-	}
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for {

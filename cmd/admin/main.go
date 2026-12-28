@@ -19,8 +19,9 @@ import (
 )
 
 type server struct {
-	db    *pgxpool.Pool
-	sched *collectorScheduler
+	db      *pgxpool.Pool
+	sched   *collectorScheduler
+	autoRAG bool
 }
 
 func main() {
@@ -41,9 +42,14 @@ func main() {
 	sched := newScheduler(mishop.DefaultDir, db)
 	sched.start(context.Background())
 	s := server{db: db, sched: sched}
+	if err := db.QueryRow(context.Background(), "select to_regclass('catalog.rag_outbox') is not null").Scan(&s.autoRAG); err != nil || !s.autoRAG {
+		slog.Warn("检索自动同步未启动，请检查数据库及 002_rag_outbox.sql")
+	}
 	h := &http.Server{Addr: addr, Handler: s.routes(addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	logRAGStartup()
-	go s.watchRAG(context.Background())
+	if s.autoRAG {
+		go s.watchRAG(context.Background())
+	}
 	slog.Info("HomePilot", "url", "http://"+addr)
 	if err := h.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("后台服务退出", "error", err)
@@ -86,6 +92,7 @@ func (s server) routes(addr string) http.Handler {
 	r.POST("/api/publish", s.publish)
 	r.POST("/api/sync", s.sync)
 	r.GET("/api/graph", s.graph)
+	r.GET("/api/rag/index", s.indexStatus)
 	r.POST("/api/rag/index", s.buildRAG)
 	r.POST("/api/rag/compare", s.compareRAG)
 	r.GET("/api/releases", s.releases)

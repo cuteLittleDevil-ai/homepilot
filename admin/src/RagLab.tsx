@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Alert, Button, Input, Select, Tag } from 'antd'
 import { SearchOutlined } from '@ant-design/icons'
-import { api } from './api'
+import { api, date, useData } from './api'
 import { useRagTiming, type TimedResult } from './RagTiming'
 import './rag.css'
 
@@ -25,6 +25,11 @@ type Hit = {
 type Result = TimedResult & {
   count: number; chunks: number
   vectorMs: number; extraMs: number; vector: Hit[]; hybrid: Hit[]
+}
+type IndexState = {
+  index: Pick<Result, 'count' | 'vectors' | 'snapshot' | 'chunks'> | null
+  busy: boolean
+  queue: { pending: number; retrying: number; last: { at: string; ms: number } | null } | null
 }
 const examples = ['哪些开关可以查看用电量？', 'xiaomi.switch.pro3', '人体存在状态', '哪些设备支持双击？']
 
@@ -71,7 +76,12 @@ export function RagLab() {
   const [query, setQuery] = useState(examples[0])
   const [topK, setTopK] = useState(5)
   const [data, setData] = useState<Result>()
-  const [searching, setBusy] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const status = useData<IndexState>('rag/index', revision)
+  const index = status.data?.index
+  const queue = status.data?.queue
+  const [error, setError] = useState('')
+  const [searching, setSearching] = useState(false)
   const [building, setBuilding] = useState(false)
   const [notice, setNotice] = useState('')
   const busy = searching || building
@@ -82,15 +92,15 @@ export function RagLab() {
     setError('')
     setNotice('')
     try {
-      const result = await api<Pick<Result, 'count' | 'vectors' | 'encoded' | 'snapshot'>>('rag/index', {})
-      setNotice(`索引已就绪 · 快照 ${result.snapshot.slice(0, 10)} · ${result.count} 个商品 · 复用 ${result.vectors - result.encoded} 个向量 · 新建 ${result.encoded} 个`)
+      const result = await api<Pick<Result, 'count' | 'vectors' | 'encoded' | 'snapshot' | 'timing'>>('rag/index', {})
+      setNotice(`索引已就绪 · 快照 ${result.snapshot.slice(0, 10)} · ${result.count} 个商品 · 复用 ${result.vectors - result.encoded} 个向量 · 新建 ${result.encoded} 个 · 总耗时 ${result.timing.serverMs.toFixed(1)} ms（取数 ${result.timing.sqlMs.toFixed(1)} ms，索引服务 ${result.timing.serviceMs.toFixed(1)} ms）`)
     } catch (e) {
       setError((e as Error).message)
     } finally {
       setBuilding(false)
+      setRevision(v => v + 1)
     }
   }
-  const [error, setError] = useState('')
   function edit(value: string) {
     setQuery(value)
     setError('')
@@ -98,7 +108,7 @@ export function RagLab() {
   }
   async function run() {
     if (busy || !query.trim()) return
-    setBusy(true)
+    setSearching(true)
     setNotice('')
     setData(undefined)
     setError('')
@@ -111,7 +121,8 @@ export function RagLab() {
       timing.record(performance.now() - start, topK)
       setError((e as Error).message)
     } finally {
-      setBusy(false)
+      setSearching(false)
+      setRevision(v => v + 1)
     }
   }
   return <div className="rag-lab">
@@ -126,15 +137,27 @@ export function RagLab() {
           disabled={building || !query.trim()} onClick={run}>开始对比</Button>
       </div>
       <div className="rag-examples"><small>示例</small>{examples.map(q =>
-        <Button key={q} size="small" type="text" disabled={busy} onClick={() => edit(q)}>{q}</Button>)}<Button size="small" loading={building} disabled={searching} onClick={build}>构建索引</Button>{timing.panel}</div>
+        <Button key={q} size="small" type="text" disabled={busy} onClick={() => edit(q)}>{q}</Button>)}{timing.panel}</div>
+      <div className="rag-index rag-meta">
+        <b>检索索引</b>
+        {status.error ? <Tag color="error">{status.error}</Tag> : !status.data ? '读取中…' : <>
+          {index?.count ? <span title={index.snapshot}>快照 {index.snapshot.slice(0, 10)} · {index.count} 个商品 · {index.chunks} 条文本 · {index.vectors} 个向量</span> : <Tag color="orange">暂无可检索商品</Tag>}
+          {status.data.busy && <Tag>服务忙</Tag>}
+          {queue ? <>
+            <Tag color={queue.retrying ? 'orange' : 'cyan'}>自动同步 · 待处理 {queue.pending} · 重试中 {queue.retrying}</Tag>
+            {queue.last && <small>最近同步 {date(queue.last.at)} · {queue.last.ms} ms</small>}
+          </> : <Tag>手动同步</Tag>}
+        </>}
+        <Button size="small" disabled={busy} onClick={() => setRevision(v => v + 1)}>刷新状态</Button>
+        <Button size="small" loading={building} disabled={searching} onClick={build}>构建索引</Button>
+      </div>
     </div>
     {notice && <Alert type="success" showIcon title={notice} />}
     {error && <Alert type="error" showIcon title={error} />}
     <div className="rag-meta">
       <Tag color="cyan">已审核采集预览</Tag>
-      {data && <span title={data.snapshot}>快照 {data.snapshot.slice(0, 10)} · {data.count} 个商品 · {data.chunks} 条文本 · {data.model}</span>}
-      {data && <Tag color="blue">Qdrant · {data.vectors} 个向量</Tag>}
-      <small>首次使用或审核变更后请构建索引。排名不能证明兼容性或自动化支持。</small>
+      {data && <span title={data.snapshot}>结果快照 {data.snapshot.slice(0, 10)} · {data.model}</span>}
+      <small>{!index?.count && "首次使用请构建索引。"}排名不能证明兼容性或自动化支持。</small>
     </div>
     {busy && <Alert type="info" showIcon title={building ? "正在构建向量与 BM25 索引…" : "正在检索并核对证据…"} />}
     {data && <div className="rag-grid">

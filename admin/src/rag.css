@@ -41,3 +41,4 @@
 .rag-startup summary { cursor: pointer; font-weight: 600; }
 .rag-startup div { display: flex; justify-content: space-between; padding: 2px 0; }
 .rag-startup p { margin: 8px 0; }
+.rag-index { margin-top: 16px; padding-top: 16px; border-top: 1px solid #e7edf3; color: #465c76; }

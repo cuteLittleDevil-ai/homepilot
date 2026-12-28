@@ -54,3 +54,9 @@ class ServiceTest(unittest.TestCase):
         self.runtime.index.build.assert_called_once_with(self.build["products"], {"1": "v"})
         self.assertEqual(self.client.post("/index", json=dict(self.build, products=[])).status_code, 422)
         self.runtime.index.search.assert_not_called()
+
+    def test_status_does_not_expose_evidence(self):
+        self.runtime.index.active = None
+        self.assertEqual(self.client.get("/index").json(), {"index": None, "busy": False})
+        self.runtime.index.active = {"stats": {"count": 3}, "versions": {"private": "data"}}
+        self.assertEqual(self.client.get("/index").json(), {"index": {"count": 3}, "busy": False})
