@@ -1,5 +1,6 @@
 """Local retrieval only. Both rankings use the same ordered evidence chunks."""
 from collections import Counter
+from contextlib import closing
 from hashlib import sha256
 import json
 import math
@@ -7,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 from time import perf_counter
+
+from qdrant_client import QdrantClient
 
 import vector_index
 
@@ -74,8 +77,9 @@ def cosine(query, docs):
         cls = model(**inputs).last_hidden_state[:, 0]
         return torch.nn.functional.normalize(cls).tolist()
 
-    return vector_index.search(".rag/qdrant", revision, [d["text"] for d in docs],
-                               "为这个句子生成表示以用于检索相关文章：" + query, encode)
+    with closing(QdrantClient(url="http://127.0.0.1:6333", timeout=10, trust_env=False)) as db:
+        return vector_index.search(db, revision, [d["text"] for d in docs],
+                                   "为这个句子生成表示以用于检索相关文章：" + query, encode)
 
 
 def rank(docs, scores, positive=False):

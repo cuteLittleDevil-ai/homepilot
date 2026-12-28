@@ -22,7 +22,8 @@ class VectorIndexTest(unittest.TestCase):
 
     def search(self, texts, revision="v1"):
         self.inputs.clear()
-        return vector_index.search(self.path, revision, texts, "问题", self.encode)
+        with closing(QdrantClient(path=self.path)) as db:
+            return vector_index.search(db, revision, texts, "问题", self.encode)
 
     def test_reopen_deduplicate_and_reorder(self):
         scores, new = self.search(["灯", "开关", "灯"])
@@ -43,8 +44,8 @@ class VectorIndexTest(unittest.TestCase):
         self.search(["开关"])
         def fail(_):
             raise OSError("encoder failed")
-        with self.assertRaises(OSError):
-            vector_index.search(self.path, "v1", ["灯"], "问题", fail)
+        with closing(QdrantClient(path=self.path)) as db, self.assertRaises(OSError):
+            vector_index.search(db, "v1", ["灯"], "问题", fail)
         self.assertEqual(self.search(["开关"]), ([1.], 0))
         self.assertEqual(self.search(["灯"]), ([0.], 1))
 

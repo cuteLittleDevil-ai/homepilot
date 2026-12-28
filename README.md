@@ -1,6 +1,6 @@
 # HomePilot
 
-本地智能家居导购项目。默认用 Docker Compose 启动 PostgreSQL 17 和 Neo4j Enterprise 2026.11.0，使用 Cypher 25 Graph Types。HomePilot 源码使用 MIT 许可，Neo4j 由 Docker 从官方镜像拉取，许可独立。
+本地智能家居导购项目。默认用 Docker Compose 启动 PostgreSQL 17、Qdrant 1.21.0 和 Neo4j Enterprise 2026.11.0，使用 Cypher 25 Graph Types。HomePilot 源码使用 MIT 许可，Neo4j 由 Docker 从官方镜像拉取，许可独立。
 
 ## 启动开发数据库
 
@@ -13,11 +13,12 @@ sh scripts/init-db-secrets.sh
 NEO4J_ACCEPT_LICENSE_AGREEMENT=eval docker compose up -d --wait
 ```
 
-日常启动只需第二行，每次使用 `up` 都需显式传入 `eval`。仅使用采集预览和审核时可执行 `docker compose up -d --wait postgres`。
+日常启动全部服务只需第二行，启动 Neo4j 时需显式传入 `eval`。仅使用采集预览和审核时可执行 `docker compose up -d --wait postgres`。
 
 | 服务 | 本机连接 | 数据库 / 用户 |
 | --- | --- | --- |
 | PostgreSQL 17 | `127.0.0.1:5432` | `homepilot` / `homepilot` |
+| [Qdrant Dashboard](http://127.0.0.1:6333/dashboard) | `127.0.0.1:6333` | 集合 `homepilot_bge_512` |
 | [Neo4j Browser](http://127.0.0.1:17474/) | `bolt://127.0.0.1:17687` | `homepilot` / `neo4j` |
 
 初始化脚本仅补齐缺失的 `.secrets/postgres_password` 和 `.secrets/neo4j_auth`。保留凭据和命名卷。用 `docker compose stop` 停止服务，切勿执行 `down -v`，它也会删除 PostgreSQL 数据卷。
@@ -139,7 +140,7 @@ go run ./cmd/admin
 
 ### RAG 实验室
 
-启动 PostgreSQL 并准备已审核且已确认的商品。实验室只读采集区，未关联商品使用商品名称、SKU 和商城规格 ID，已关联商品使用国行映射、技术型号和已审核的 MIoT 声明。没有发布版本也能运行。检索不会发布数据或写入图谱。
+使用 `docker compose up -d --wait postgres qdrant` 启动实验室所需的数据库，准备已审核且已确认的商品。已有 PostgreSQL 时可单独执行 `docker compose up -d --wait qdrant`。实验室只读采集区，未关联商品使用商品名称、SKU 和商城规格 ID，已关联商品使用国行映射、技术型号和已审核的 MIoT 声明。没有发布版本也能运行。检索不会发布数据或写入图谱。
 
 首次使用需要 Python 3.11 和本地 BGE 中文模型。从本机已有的 bge-small-zh-v1.5 目录复制完整的分词器、配置和 model.safetensors 到项目根目录下的 `.models/bge-small-zh-v1.5/`。在项目根目录执行以下命令，已有虚拟环境时跳过第一行。
 
@@ -153,7 +154,9 @@ make run
 
 每个商品生成一条基础文本，每项能力另生成一条带商品标识的文本。部分能力附有中文检索别名，仅供匹配。两路各自按商品保留得分最高的文本，Vector 按 BGE 向量余弦相似度排序，Hybrid 用 RRF 合并向量和 BM25 排名（常数 60）。BM25 使用中文相邻双字和完整英文型号，无命中时不贡献分数。并列时保留向量次序。检索只展示候选与来源，不生成购买建议。
 
-Qdrant 使用本地磁盘模式，索引位于 `.rag/qdrant/`，不入 Git，无需独立服务。升级旧环境时重新执行上面的依赖安装命令。请勿让多个进程同时打开同一索引。
+实验室通过本机 REST 接口 `127.0.0.1:6333` 访问 Qdrant。打开 [Dashboard](http://127.0.0.1:6333/dashboard) 查看集合，或通过 [readyz](http://127.0.0.1:6333/readyz) 检查服务。该开发服务没有配置认证，只绑定主机回环地址，请勿对外开放。
+
+Docker 命名卷 `qdrant_data` 挂载在 `/qdrant/storage`。第一次查询从 PostgreSQL 重新构建专用集合 `homepilot_bge_512`，保留旧版 `.rag/qdrant/` 目录，不读取旧索引。集合只存向量和文本指纹生成的 ID，请勿混入其他数据。服务不可用时检索报错，恢复服务后可重试。
 
 每次查询读取当前审核数据，按模型指纹和检索文本复用向量。相同文本共享一个向量，新增或变化的文本才需要编码，不再引用的向量在下次非空同步时移除。更换模型权重或分词器会触发重新编码。价格不进入检索文本，调价无需更新向量，当前实验室也不做预算过滤。
 
