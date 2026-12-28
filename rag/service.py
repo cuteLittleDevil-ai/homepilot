@@ -118,6 +118,12 @@ class Build(BaseModel):
     versions: dict[str, str]
 
 
+class Sync(BaseModel):
+    batches: list[str] = Field(min_length=1, max_length=100)
+    products: list[Product]
+    versions: dict[str, str]
+
+
 class Search(BaseModel, extra="forbid"):
     query: str = Field(min_length=1, max_length=200)
     topK: int = Field(ge=1, le=10)
@@ -151,12 +157,15 @@ def embed(body: Embed):
     return {"vectors": app.state.runtime.encode(body.texts)}
 
 
-def retrieve(body: Search | Build):
+def retrieve(body: Search | Build | Sync):
     if not slot.acquire(blocking=False):
         raise HTTPException(429, "search in progress")
     try:
         runtime = app.state.runtime
-        if isinstance(body, Build):
+        if isinstance(body, Sync):
+            result = runtime.index.sync(body.batches, [p.model_dump() for p in body.products], body.versions)
+            result["stages"] = []
+        elif isinstance(body, Build):
             result = runtime.index.build([p.model_dump() for p in body.products], body.versions)
             result["stages"] = []
         else:
@@ -179,4 +188,9 @@ def build(body: Build):
 
 @app.post("/search")
 def search(body: Search):
+    return retrieve(body)
+
+
+@app.post("/sync")
+def sync(body: Sync):
     return retrieve(body)

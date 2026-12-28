@@ -113,3 +113,20 @@ class HybridTest(unittest.TestCase):
         rows = self.index.search("开关", 3)["hybrid"]
         self.assertEqual([h["doc"]["id"] for h in rows], ["0", "1"])
         self.assertTrue(all(h["bmRank"] is None for h in rows))
+
+    def test_delta_retry_and_revoke(self):
+        self.index.build(self.products[:1], {"0": "v"})
+        self.calls.clear()
+        delta = (["1"], self.products[1:2], {"1": "w"})
+        result = self.index.sync(*delta)
+        self.assertEqual(self.calls, ["智能插座"])
+        self.assertEqual(self.index.sync(*delta)["encoded"], 0)
+        self.assertEqual(result["snapshot"], self.index.build(self.products[:2], {"0": "v", "1": "w"})["snapshot"])
+        self.assertEqual(self.index.sync(["0"], [], {})["count"], 1)
+        self.assertEqual(self.index.search("开关", 3)["vector"][0]["doc"]["id"], "1")
+        self.assertEqual(self.index.sync(["1"], [], {})["count"], 0)
+        with self.assertRaises(vector_index.IndexUnavailable):
+            self.index.search("插座", 3)
+        self.assertEqual(self.index.sync(*delta)["count"], 1)
+        with self.assertRaises(ValueError):
+            self.index.sync(["0"], [], {"1": "bad"})

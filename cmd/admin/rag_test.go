@@ -6,8 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
 )
 
 func TestRAGInvalidInput(t *testing.T) {
@@ -71,5 +74,82 @@ func TestRAGVersions(t *testing.T) {
 		if _, err := hitVersions(response, 1); err == nil {
 			t.Fatal(invalid)
 		}
+	}
+}
+
+// Exercise the actual migration inside an uncommitted fixture transaction.
+func TestRAGOutbox(t *testing.T) {
+	if os.Getenv("HOMEPILOT_TEST_OUTBOX") != "1" {
+		t.Skip("requires migrated local development database")
+	}
+	t.Chdir("../..")
+	ctx := t.Context()
+	db, err := catalog.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	locked, err := lockIndex(ctx, tx)
+	if err != nil || !locked {
+		t.Fatal("index busy", err)
+	}
+	var pending int
+	if err = tx.QueryRow(ctx, "select count(*) from catalog.rag_outbox where processed_at is null").Scan(&pending); err != nil || pending != 0 {
+		t.Fatal("need idle outbox", err)
+	}
+	const batch = "rag-test-transaction-only"
+	_, err = tx.Exec(ctx, `insert into catalog.collection_items(batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,content_hash)
+ values($1,'sample','shop_product','{"Confirmed":true,"Name":"开关"}','','now','approved','fixture')`, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	client := &http.Client{Transport: ragTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var req struct {
+			Batches  []string
+			Products []struct{ ID string }
+			Versions map[string]string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || r.URL.Path != "/sync" || len(req.Batches) != 1 || req.Batches[0] != batch {
+			t.Fatal(err, req)
+		}
+		if calls == 1 {
+			if len(req.Products) != 1 || req.Products[0].ID != batch || req.Versions[batch] == "" {
+				t.Fatal(req)
+			}
+			return &http.Response{StatusCode: 429, Body: http.NoBody}, nil
+		}
+		if len(req.Products) != 0 || len(req.Versions) != 0 {
+			t.Fatal(req)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"startup":{},"stages":[]}`))}, nil
+	})}
+	run := func() {
+		t.Helper()
+		if err := processRAG(ctx, tx, client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	run()
+	if calls != 1 {
+		t.Fatal("retry did not back off", calls)
+	}
+	if _, err = tx.Exec(ctx, "update catalog.collection_items set review_status='revoked' where batch_id=$1", batch); err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := tx.Exec(ctx, finishRAG, []string{batch}, []int64{1}, 200, 10); err != nil || tag.RowsAffected() != 0 {
+		t.Fatal("stale acknowledgement", err)
+	}
+	run()
+	run()
+	if calls != 2 {
+		t.Fatal("expected exactly one revocation", calls)
 	}
 }

@@ -91,9 +91,37 @@ class HybridIndex:
         docs = list(compare.chunks(products))
         if not docs or len(versions) != len(products):
             raise ValueError("invalid snapshot")
+        return self.publish(docs, versions)
+
+    def sync(self, batches, products, versions):
+        if not self.active:
+            raise IndexUnavailable
+        changed = set(batches)
+        if not versions.keys() <= changed or {p["id"] for p in products} != versions.keys():
+            raise ValueError("invalid delta")
+        current = self.active.get("versions")
+        if current is not None and all(current.get(k) == versions.get(k) for k in changed):
+            return dict(self.active["stats"], encoded=0)
+        docs = []
+        vectors = {}
+        merged = dict(versions)
+        for point in self.current_points():
+            payload = point.payload
+            doc = payload["doc"]
+            vectors[doc["text"]] = point.vector["dense"]
+            if doc["id"] not in changed:
+                docs.append((payload["position"], doc))
+                merged[doc["id"]] = payload["version"]
+        ordered = [doc for _, doc in sorted(docs)]
+        ordered.extend(compare.chunks(products))
+        ordered.sort(key=lambda doc: doc["id"])
+        return self.publish(ordered, merged, vectors)
+
+    def publish(self, docs, versions, vectors=None):
         snapshot = sha256(json.dumps(docs, sort_keys=True).encode()).hexdigest()
         generation = sha256((self.revision + snapshot + json.dumps(versions, sort_keys=True)).encode()).hexdigest()
         if (self.active and self.active["generation"] == generation
+                and "versions" in self.active
                 and self.db.count(INDEX, count_filter=self.generation_filter()).count == len(docs)):
             return dict(self.active["stats"], encoded=0)
 
@@ -103,14 +131,15 @@ class HybridIndex:
                 sparse_vectors_config={"bm25": models.SparseVectorParams()})
 
         texts = list(dict.fromkeys(d["text"] for d in docs))
-        vectors = self.cached_vectors(texts)
+        if vectors is None:
+            vectors = self.cached_vectors(texts)
         missing = [t for t in texts if t not in vectors]
         for start in range(0, len(missing), 32):
             batch = missing[start:start+32]
             vectors.update(zip(batch, self.encode(batch), strict=True))
 
         counts = [Counter(compare.terms(d["text"])) for d in docs]
-        avg = sum(c.total() for c in counts) / len(docs) or 1
+        avg = sum(c.total() for c in counts) / max(1, len(docs)) or 1
         freq = Counter(t for c in counts for t in c)
         vocab = {t: i for i, t in enumerate(sorted(freq))}
         idf = {t: math.log1p((len(docs)-n+0.5)/(n+0.5)) for t, n in freq.items()}
@@ -131,25 +160,37 @@ class HybridIndex:
                 points = []
 
         # Publish only after every batch is durable. Readers pin one generation.
-        stats = dict(snapshot=snapshot, count=len(products), chunks=len(docs),
+        stats = dict(snapshot=snapshot, count=len(versions), chunks=len(docs),
                      vectors=len(texts), model=compare.MODEL)
-        manifest = dict(revision=self.revision, generation=generation, vocab=vocab, stats=stats)
+        manifest = dict(revision=self.revision, generation=generation, vocab=vocab, stats=stats, versions=versions)
         self.db.upsert(INDEX, points=[models.PointStruct(id=0, vector={}, payload=manifest)], wait=True)
+        previous = self.active
         self.active = manifest
+        if previous and previous["generation"] != generation:
+            # Only retire the derived points of the previously published snapshot.
+            self.db.delete(INDEX, points_selector=models.FilterSelector(
+                filter=self.generation_filter(previous)), wait=True)
         return dict(stats, encoded=len(missing))
+
+    def current_points(self, *, require_complete=True):
+        offset = None
+        total = 0
+        while True:
+            points, offset = self.db.scroll(
+                INDEX, scroll_filter=self.generation_filter(), offset=offset,
+                limit=128, with_vectors=["dense"], with_payload=True)
+            total += len(points)
+            yield from points
+            if offset is None:
+                break
+        if require_complete and total != self.active["stats"]["chunks"]:
+            raise IndexUnavailable
 
     def cached_vectors(self, texts):
         result = {}
         if self.active:
-            offset = None
-            while True:
-                points, offset = self.db.scroll(
-                    INDEX, scroll_filter=self.generation_filter(), offset=offset,
-                    limit=128, with_vectors=["dense"], with_payload=["doc"])
-                for point in points:
-                    result[point.payload["doc"]["text"]] = point.vector["dense"]
-                if offset is None:
-                    break
+            for point in self.current_points(require_complete=False):
+                result[point.payload["doc"]["text"]] = point.vector["dense"]
         elif self.db.collection_exists(COLLECTION):
             ids = {str(uuid5(NAMESPACE_URL, self.revision + ":" + t)): t for t in texts}
             keys = list(ids)
@@ -158,9 +199,9 @@ class HybridIndex:
                     result[ids[point.id]] = point.vector
         return result
 
-    def generation_filter(self):
+    def generation_filter(self, manifest=None):
         return models.Filter(must_not=[models.HasIdCondition(has_id=[0])], must=[models.FieldCondition(
-            key="generation", match=models.MatchValue(value=self.active["generation"]))])
+            key="generation", match=models.MatchValue(value=(manifest or self.active)["generation"]))])
 
     def ranked(self, using, query):
         groups = self.db.query_points_groups(
@@ -171,7 +212,7 @@ class HybridIndex:
         return {h.payload["product"]: (i, h) for i, h in enumerate(hits, 1)}
 
     def search(self, query, k):
-        if not self.active:
+        if not self.active or not self.active["stats"]["count"]:
             raise IndexUnavailable
         start = perf_counter()
         vector = self.encode(["为这个句子生成表示以用于检索相关文章：" + query])[0]

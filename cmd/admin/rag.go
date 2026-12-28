@@ -38,7 +38,7 @@ select p.batch_id, json_build_object(
  from catalog.collection_items c where p.technical and c.batch_id=p.batch_id
  and c.item_kind='capability' and c.review_status='approved' and c.payload->>'kind'='DECLARES'),'[]')
 ) as doc from products p)
-select coalesce(json_agg(doc order by batch_id) filter (where $1::text[] is null),'[]'),
+select coalesce(json_agg(doc order by batch_id) filter (where $2::boolean),'[]'),
  coalesce(json_object_agg(batch_id,encode(sha256(convert_to(doc::text,'UTF8')),'hex')),'{}')
  from evidence`
 
@@ -126,8 +126,21 @@ func (s server) runRAG(c *gin.Context, path string) {
 	input, err := json.Marshal(req)
 	if path == "/index" {
 		sqlStart := time.Now()
+		tx, beginErr := s.db.Begin(ctx)
+		if beginErr != nil {
+			fail(c, beginErr)
+			return
+		}
+		defer tx.Rollback(context.Background())
+		if locked, err := lockIndex(ctx, tx); err != nil {
+			fail(c, err)
+			return
+		} else if !locked {
+			c.JSON(429, gin.H{"error": "索引正在同步，请稍后重试"})
+			return
+		}
 		var products, versions json.RawMessage
-		if err := s.db.QueryRow(ctx, ragDataset, nil).Scan(&products, &versions); err != nil {
+		if err := tx.QueryRow(ctx, ragDataset, nil, true).Scan(&products, &versions); err != nil {
 			fail(c, err)
 			return
 		}
@@ -171,7 +184,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 		}
 		var current map[string]string
 		var unused json.RawMessage
-		if err := s.db.QueryRow(ctx, ragDataset, ids).Scan(&unused, &current); err != nil {
+		if err := s.db.QueryRow(ctx, ragDataset, ids, false).Scan(&unused, &current); err != nil {
 			fail(c, err)
 			return
 		}

@@ -26,6 +26,8 @@ NEO4J_ACCEPT_LICENSE_AGREEMENT=eval docker compose up -d --wait
 
 首次建立 PostgreSQL 业务表时，在确认目标为空的开发库后执行 `docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U homepilot -d homepilot < db/migrations/001_catalog.sql`。已有业务表无需重复执行。
 
+启用 RAG 自动同步前，在已建业务表的本机开发库执行一次 `docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U homepilot -d homepilot < db/migrations/002_rag_outbox.sql`，然后重启管理后台并手动构建一次基线。迁移会给采集表新增事务内触发器，入队失败会使业务事务一同回滚。
+
 ### 初始化 Neo4j 图类型
 
 确认目标实例上没有 `homepilot` 库后，仅首次执行 `sh scripts/init-graph.sh`。脚本通过 Go 驱动创建独立的 `homepilot` 库并应用图类型和索引。已有同名库时拒绝初始化。若中途中断，先检查图类型和索引，再单独处理未完成的步骤。旧版 Docker 的 `neo4j` 库和 Desktop 的图库均不会自动迁移。切换实例后需重新同步所需的已发布版本。
@@ -152,7 +154,7 @@ make run
 
 检测到模型权重时，`make run` 自动构建并等待 `rag` 和 Qdrant 就绪，再启动 Go 管理后台。没有权重时仍可启动采集和审核页面。单独启动或更新检索服务可运行 `docker compose up -d --build --wait rag`。更换模型文件后执行 `docker compose restart rag` 重新加载。退出 Go 后容器保持运行，可用 `docker compose stop rag` 释放模型内存。
 
-打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，首次点击「构建索引」，再选择示例点击「开始对比」。Go 的 `POST /api/rag/index` 从 PostgreSQL 读取审核快照并调用 FastAPI 的 `POST /index`。`POST /api/rag/compare` 只向 `POST /search` 传问题与 Top K，返回前批量核对两栏命中商品的审核资格和证据摘要。证据过期返回 409，请重新构建。内部服务仅绑定主机回环地址，POST 需要 `X-HomePilot: admin` 请求头。`GET /health` 检查进程就绪，`GET /status` 查看启动数据，`POST /embed` 编码文本。
+打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，首次点击「构建索引」，再选择示例点击「开始对比」。Go 的 `POST /api/rag/index` 从 PostgreSQL 读取审核快照并调用 FastAPI 的 `POST /index`。`POST /api/rag/compare` 只向 `POST /search` 传问题与 Top K，返回前批量核对两栏命中商品的审核资格和证据摘要。证据过期返回 409，请等待自动同步或重新构建。内部服务仅绑定主机回环地址，POST 需要 `X-HomePilot: admin` 请求头。`GET /health` 检查进程就绪，`GET /status` 查看启动数据，`POST /embed` 编码文本。
 
 启动时，`docker compose logs rag` 和 Go 的 `slog` 输出 BGE 加载与预热前后的常驻内存（RSS）差值、模型参数字节数和启动后 Python 进程总 RSS。单位 MB 为 1,000,000 字节。差值含分词器、运行时分配及预热开销，进程总量还包含 PyTorch 等依赖。均为启动时采样，不代表运行峰值。
 
@@ -161,6 +163,10 @@ make run
 检索容器通过 Compose 内网 `qdrant:6333` 访问 Qdrant。打开 [Dashboard](http://127.0.0.1:6333/dashboard) 查看集合，或通过 [readyz](http://127.0.0.1:6333/readyz) 检查服务。该开发服务没有配置认证，只绑定主机回环地址，请勿对外开放。
 
 Docker 命名卷 `qdrant_data` 保存 `homepilot_hybrid_v1`。每条文本存储商品 ID、证据、版本、Dense 和 BM25 Sparse 向量。相同文本共享编码计算，首次构建可复用旧集合 `homepilot_bge_512` 的向量。构建写完后才切换快照。更换模型或分词器需重建。价格不参与检索。
+
+管理后台每 3 秒从 `catalog.rag_outbox` 取最多 100 个到期批次，只向内部 `POST /sync` 传这些批次的最新审核证据。撤审或删除按缺席处理。相同批次合并排队，旧任务不能确认新版本，失败按 3 至 300 秒退避。未迁移时仍可手动构建。停掉 Go 后队列保留，重启继续。
+
+无证据变化时跳过索引写入。有变化时只编码新文本，但 BM25 的平均长度和词频取决于整个语料，后台需读取当前 Qdrant 快照并重写全部点，切换后回收上一版派生缓存。当前仍适合小规模实验。构建与查询共用单进程锁，忙时返回 429。
 
 两路各取最多 50 个商品，每个商品保留最强证据，候选并集参与融合，单路命中只计该路的分数。候选截断、近似检索及浮点并列可能导致与全量精确基准的排名差异。Vector 耗时包含问题编码和分组查询，Hybrid 展示额外的稀疏查询与融合开销，均不含 PostgreSQL 核验和浏览器耗时。后续阶段见 [路线图](ROADMAP.md)。
 
