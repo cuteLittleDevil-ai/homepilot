@@ -12,12 +12,16 @@ import (
 	"time"
 
 	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
+	"github.com/cuteLittleDevil-ai/homepilot/internal/mishop"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type server struct{ db *pgxpool.Pool }
+type server struct {
+	db    *pgxpool.Pool
+	sched *collectorScheduler
+}
 
 func main() {
 	port := flag.Int("port", 8090, "loopback port")
@@ -32,7 +36,9 @@ func main() {
 		log.Fatal("build frontend: npm --prefix admin run build")
 	}
 	gin.SetMode(gin.ReleaseMode)
-	s := server{db}
+	sched := newScheduler(mishop.DefaultDir, db)
+	sched.start(context.Background())
+	s := server{db: db, sched: sched}
 	h := &http.Server{Addr: addr, Handler: s.routes(addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Printf("HomePilot http://%s", addr)
 	log.Fatal(h.ListenAndServe())
@@ -61,6 +67,9 @@ func (s server) routes(addr string) http.Handler {
 	r.GET("/api/mi-shop", s.shop)
 	r.POST("/api/mi-shop/review", s.admitShop)
 	r.POST("/api/mi-shop/sync-prices", s.syncShopPrices)
+	r.GET("/api/schedule", s.getSchedule)
+	r.POST("/api/schedule", s.saveSchedule)
+	r.POST("/api/schedule/run", s.runScheduleNow)
 	r.GET("/api/mi-shop/unlinked", s.unlinked)
 	r.GET("/api/prices/:batch", s.priceHistory)
 	r.GET("/api/community/index", s.communityIndex)

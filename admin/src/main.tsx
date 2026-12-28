@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 const GraphView = lazy(() => import('./GraphView'))
 import { MiShop, hasClue, type Snapshot } from './MiShop'
+import { SchedulePanel } from './SchedulePanel'
 import { Releases } from './Releases'
 import { categoryName } from './categories'
 import { Devices } from './Devices'
@@ -144,8 +145,13 @@ const pages = [
     id: 'mi-shop',
     title: '商城采集',
     icon: ShoppingOutlined,
-    hint: '小米商城公开报价，按单个规格展示。价格与库存以实际下单页面为准。',
-    view: (rev: number) => <MiShop rev={rev} />,
+    hint: '小米商城公开报价、每日定时采集配置及新增与价格变化记录。',
+    view: (rev: number) => (
+      <>
+        <SchedulePanel rev={rev} />
+        <MiShop rev={rev} />
+      </>
+    ),
   },
   {
     id: 'devices',

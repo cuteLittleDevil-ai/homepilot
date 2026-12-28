@@ -22,12 +22,33 @@ type PriceQuote struct {
 	Digest         string `json:"Digest"`
 }
 
+type NewShopItem struct {
+	GoodsID  int64  `json:"goodsId"`
+	Name     string `json:"name"`
+	Category string `json:"category"`
+	PriceFen *int64 `json:"priceFen"`
+	URL      string `json:"url"`
+}
+
+type ChangedPriceItem struct {
+	GoodsID      int64  `json:"goodsId"`
+	Name         string `json:"name"`
+	PrevPriceFen *int64 `json:"prevPriceFen"`
+	PriceFen     *int64 `json:"priceFen"`
+	Anomaly      bool   `json:"anomaly"`
+	Status       string `json:"status"`
+	Note         string `json:"note"`
+	URL          string `json:"url"`
+}
+
 type PriceSyncReport struct {
-	Total          int `json:"total"`
-	NewProducts    int `json:"newProducts"`
-	Unchanged      int `json:"unchanged"`
-	PriceUpdated   int `json:"priceUpdated"`
-	PendingAnomaly int `json:"pendingAnomaly"`
+	Total          int                `json:"total"`
+	NewProducts    int                `json:"newProducts"`
+	Unchanged      int                `json:"unchanged"`
+	PriceUpdated   int                `json:"priceUpdated"`
+	PendingAnomaly int                `json:"pendingAnomaly"`
+	NewItems       []NewShopItem      `json:"newItems"`
+	ChangedItems   []ChangedPriceItem `json:"changedItems"`
 }
 
 // IsPriceAnomaly flags sharp drops (>50%), sharp spikes (>100%), or sudden missing prices.
@@ -60,6 +81,8 @@ func sameInt64Ptr(a, b *int64) bool {
 func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) (PriceSyncReport, error) {
 	var report PriceSyncReport
 	report.Total = len(items)
+	report.NewItems = []NewShopItem{}
+	report.ChangedItems = []ChangedPriceItem{}
 	if len(items) == 0 {
 		return report, nil
 	}
@@ -104,6 +127,13 @@ func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) 
 		cur, ok := existing[item.GoodsID]
 		if !ok {
 			report.NewProducts++
+			report.NewItems = append(report.NewItems, NewShopItem{
+				GoodsID:  item.GoodsID,
+				Name:     item.Name,
+				Category: item.Category,
+				PriceFen: item.Price,
+				URL:      item.URL,
+			})
 			continue
 		}
 		if sameInt64Ptr(cur.lastPrice, item.Price) {
@@ -150,6 +180,16 @@ func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) 
 		}
 		// Update in-memory lastPrice so duplicate items in one snapshot don't double-insert.
 		existing[item.GoodsID] = tracked{batch: cur.batch, lastPrice: item.Price}
+		report.ChangedItems = append(report.ChangedItems, ChangedPriceItem{
+			GoodsID:      item.GoodsID,
+			Name:         item.Name,
+			PrevPriceFen: cur.lastPrice,
+			PriceFen:     item.Price,
+			Anomaly:      anomaly,
+			Status:       status,
+			Note:         note,
+			URL:          item.URL,
+		})
 		if anomaly {
 			report.PendingAnomaly++
 		} else {

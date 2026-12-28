@@ -5,6 +5,7 @@ import (
 	"github.com/cuteLittleDevil-ai/homepilot/internal/catalog"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -69,6 +70,31 @@ func TestCommunityMatchEndpoint(t *testing.T) {
 	}
 }
 
+func TestScheduleConfigEndpoint(t *testing.T) {
+	sc := newScheduler(t.TempDir(), nil)
+	h := server{sched: sc}.routes("127.0.0.1:8090")
+
+	post := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8090/api/schedule", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-HomePilot", "admin")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := post(`{"enabled":true,"timeOfDay":"25:00","limit":3}`); w.Code != 400 {
+		t.Fatalf("expected 400 for invalid time, got %d", w.Code)
+	}
+	if w := post(`{"enabled":true,"timeOfDay":"03:30","limit":5,"ocr":false}`); w.Code != 200 {
+		t.Fatalf("expected 200 for valid schedule, got %d: %s", w.Code, w.Body.String())
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:8090/api/schedule", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"timeOfDay":"03:30"`) || !strings.Contains(w.Body.String(), `"enabled":true`) {
+		t.Fatalf("unexpected GET /api/schedule: %d %s", w.Code, w.Body.String())
+	}
+}
+
 // Read-only check against an isolated catalog with both linked and unlinked specifications.
 func TestIsolatedCatalogSections(t *testing.T) {
 	if os.Getenv("HOMEPILOT_ISOLATED") != "1" {
@@ -80,7 +106,7 @@ func TestIsolatedCatalogSections(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	h := server{db}.routes("127.0.0.1:8090")
+	h := server{db: db}.routes("127.0.0.1:8090")
 	get := func(path string, dst any) {
 		t.Helper()
 		w := httptest.NewRecorder()
