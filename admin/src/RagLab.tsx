@@ -16,9 +16,9 @@ type Evidence = {
 type Hit = {
   doc: Evidence
   bmDoc: Evidence | null
-  vectorRank: number
+  vectorRank: number | null
   bmRank: number | null
-  similarity: number
+  similarity: number | null
   bmScore: number | null
   rrf: number
 }
@@ -46,7 +46,7 @@ function Ranking({rows, hybrid, time, onTime}: {rows: Hit[]; hybrid: boolean; ti
       <Button size="small" type="link" onClick={onTime}>{time} ›</Button>
     </div>
     {rows.map((hit, i) => {
-      const change = hit.vectorRank - i - 1
+      const change = hit.vectorRank == null ? 0 : hit.vectorRank - i - 1
       return <article key={hit.doc.id}>
         <div className="rag-title">
           <b>{i + 1}</b>{hit.doc.name}
@@ -56,7 +56,7 @@ function Ranking({rows, hybrid, time, onTime}: {rows: Hit[]; hybrid: boolean; ti
         </div>
         <div className="rag-score">
           {hybrid && <span>RRF {hit.rrf.toFixed(5)}</span>}
-          <span>余弦 {hit.similarity.toFixed(4)}{hybrid && ' · #' + hit.vectorRank}</span>
+          <span>{hit.similarity == null ? '向量未召回' : '余弦 ' + hit.similarity.toFixed(4) + (hybrid ? ' · #' + hit.vectorRank : '')}</span>
           {hybrid && <span>BM25 {hit.bmScore == null ? '未命中' : hit.bmScore.toFixed(2) + ' · #' + hit.bmRank}</span>}
         </div>
         <Source doc={hit.doc} />
@@ -71,7 +71,25 @@ export function RagLab() {
   const [query, setQuery] = useState(examples[0])
   const [topK, setTopK] = useState(5)
   const [data, setData] = useState<Result>()
-  const [busy, setBusy] = useState(false)
+  const [searching, setBusy] = useState(false)
+  const [building, setBuilding] = useState(false)
+  const [notice, setNotice] = useState('')
+  const busy = searching || building
+  async function build() {
+    if (busy) return
+    setBuilding(true)
+    setData(undefined)
+    setError('')
+    setNotice('')
+    try {
+      const result = await api<Pick<Result, 'count' | 'vectors' | 'encoded' | 'snapshot'>>('rag/index', {})
+      setNotice(`索引已就绪 · 快照 ${result.snapshot.slice(0, 10)} · ${result.count} 个商品 · 复用 ${result.vectors - result.encoded} 个向量 · 新建 ${result.encoded} 个`)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBuilding(false)
+    }
+  }
   const [error, setError] = useState('')
   function edit(value: string) {
     setQuery(value)
@@ -81,6 +99,7 @@ export function RagLab() {
   async function run() {
     if (busy || !query.trim()) return
     setBusy(true)
+    setNotice('')
     setData(undefined)
     setError('')
     const start = performance.now()
@@ -103,24 +122,25 @@ export function RagLab() {
         <Select size="large" aria-label="返回数量" disabled={busy} value={topK}
           options={[3, 5, 10].map(value => ({value, label: 'Top ' + value}))}
           onChange={value => {setTopK(value); edit(query)}} />
-        <Button type="primary" size="large" icon={<SearchOutlined />} loading={busy}
-          disabled={!query.trim()} onClick={run}>开始对比</Button>
+        <Button type="primary" size="large" icon={<SearchOutlined />} loading={searching}
+          disabled={building || !query.trim()} onClick={run}>开始对比</Button>
       </div>
       <div className="rag-examples"><small>示例</small>{examples.map(q =>
-        <Button key={q} size="small" type="text" disabled={busy} onClick={() => edit(q)}>{q}</Button>)}{timing.panel}</div>
+        <Button key={q} size="small" type="text" disabled={busy} onClick={() => edit(q)}>{q}</Button>)}<Button size="small" loading={building} disabled={searching} onClick={build}>构建索引</Button>{timing.panel}</div>
     </div>
+    {notice && <Alert type="success" showIcon title={notice} />}
     {error && <Alert type="error" showIcon title={error} />}
     <div className="rag-meta">
       <Tag color="cyan">已审核采集预览</Tag>
       {data && <span title={data.snapshot}>快照 {data.snapshot.slice(0, 10)} · {data.count} 个商品 · {data.chunks} 条文本 · {data.model}</span>}
-      {data && <Tag color="blue">Qdrant · {data.vectors} 个向量 · 复用 {data.vectors - data.encoded} · 新建 {data.encoded}</Tag>}
-      <small>仅对比召回，排名不能证明兼容性或自动化支持。</small>
+      {data && <Tag color="blue">Qdrant · {data.vectors} 个向量</Tag>}
+      <small>首次使用或审核变更后请构建索引。排名不能证明兼容性或自动化支持。</small>
     </div>
-    {busy && <Alert type="info" showIcon title="正在同步向量索引并计算排名…" />}
+    {busy && <Alert type="info" showIcon title={building ? "正在构建向量与 BM25 索引…" : "正在检索并核对证据…"} />}
     {data && <div className="rag-grid">
       <Ranking onTime={timing.showLatest} rows={data.vector} hybrid={false} time={'向量检索 ' + data.vectorMs + ' ms'} />
       <Ranking onTime={timing.showLatest} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
     </div>}
-    <small>两路均按商品去重。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
+    <small>向量与 BM25 各召回最多 50 个商品。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
   </div>
 }

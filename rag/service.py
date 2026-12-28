@@ -65,18 +65,13 @@ class Runtime:
         after = rss_bytes()
         weights = sum(p.numel() * p.element_size() for p in model.parameters())
         self.db = QdrantClient(url="http://qdrant:6333", timeout=10, trust_env=False)
-        self.db.get_collections()
+        self.index = vector_index.HybridIndex(self.db, self.revision, self.encode)
         mark("connect")
         self.status = dict(model=compare.MODEL, startupMs=round((last-START)*1000, 2),
                            stages=stages, bgeDeltaMB=round((after-before)/1e6, 2),
                            weightsMB=round(weights/1e6, 2), rssMB=round(rss_bytes()/1e6, 2))
         logger.info("BGE ready: model=%s load_and_warmup_rss_delta=%.2f MB weights=%.2f MB process_rss=%.2f MB",
                     compare.MODEL, self.status["bgeDeltaMB"], self.status["weightsMB"], self.status["rssMB"])
-
-    def cosine(self, query, docs, mark):
-        return vector_index.search(self.db, self.revision, [d["text"] for d in docs],
-                                   "为这个句子生成表示以用于检索相关文章：" + query, self.encode, mark)
-
 
 @asynccontextmanager
 async def lifespan(app):
@@ -118,10 +113,14 @@ class Product(BaseModel):
     members: list[Member]
 
 
-class Search(BaseModel):
+class Build(BaseModel):
+    products: list[Product] = Field(min_length=1)
+    versions: dict[str, str]
+
+
+class Search(BaseModel, extra="forbid"):
     query: str = Field(min_length=1, max_length=200)
     topK: int = Field(ge=1, le=10)
-    products: list[Product] = Field(min_length=1)
 
     @field_validator("query")
     @classmethod
@@ -152,17 +151,32 @@ def embed(body: Embed):
     return {"vectors": app.state.runtime.encode(body.texts)}
 
 
-@app.post("/search")
-def search(body: Search):
+def retrieve(body: Search | Build):
     if not slot.acquire(blocking=False):
         raise HTTPException(429, "search in progress")
     try:
         runtime = app.state.runtime
-        result = compare.compare(body.model_dump(), runtime.cosine)
+        if isinstance(body, Build):
+            result = runtime.index.build([p.model_dump() for p in body.products], body.versions)
+            result["stages"] = []
+        else:
+            result = runtime.index.search(body.query, body.topK)
         result["startup"] = runtime.status
         return result
+    except vector_index.IndexUnavailable:
+        raise HTTPException(409, "build index first") from None
     except Exception as exc:
         logger.error("Search failed: %s", type(exc).__name__)
         raise HTTPException(503, "retrieval failed") from None
     finally:
         slot.release()
+
+
+@app.post("/index")
+def build(body: Build):
+    return retrieve(body)
+
+
+@app.post("/search")
+def search(body: Search):
+    return retrieve(body)

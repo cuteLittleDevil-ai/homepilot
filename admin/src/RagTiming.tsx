@@ -19,7 +19,7 @@ type Run = {
 }
 const key = 'homepilot.rag.timings.v1'
 const labels: Record<string, string> = {
-  sql: 'PostgreSQL 取数', imports: 'Python 依赖与输入', documents: '生成文本与快照',
+  sql: 'PostgreSQL 取数', verify: 'PostgreSQL 批量核对证据', imports: 'Python 依赖与输入', documents: '生成文本与快照',
   service: '检索服务通信与处理', warmup: 'BGE 推理预热', torch: '加载 PyTorch', transformers: '加载 Transformers', fingerprint: '计算模型指纹',
   tokenizer: '加载分词器', model: '加载 BGE 模型', connect: '连接 Qdrant',
   scan: '检查向量索引', sync: '增量编码与同步', query: '问题向量化',
@@ -48,8 +48,9 @@ function measure(total: number, topK: number, result?: TimedResult): Run {
   const { snapshot, model, encoded, vectors } = result
   const pythonMs = result.stages.reduce((sum, s) => sum + s.ms, 0)
   return { ...base, startup: result.startup, snapshot, model, encoded, vectors, stages: [
-    { name: 'sql', ms: sqlMs }, ...result.stages,
+    ...result.stages,
     { name: 'service', ms: Math.max(0, serviceMs - pythonMs) },
+    { name: 'verify', ms: sqlMs },
     { name: 'go', ms: Math.max(0, serverMs - sqlMs - serviceMs) },
     { name: 'browser', ms: Math.max(0, total - serverMs) },
   ] }

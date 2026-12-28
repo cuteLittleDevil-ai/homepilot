@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -21,14 +22,14 @@ import (
 const ragDataset = `with products as (
  select p.batch_id, p.payload->>'Name' as name, p.payload->>'SKU' as sku,
  p.payload->'Quote'->>'goodsId' as model, p.source_url, false as technical
- from catalog.collection_items p where ` + unlinkedShop + ` and p.payload->>'Confirmed'='true'
+ from catalog.collection_items p where ($1::text[] is null or p.batch_id=any($1)) and ` + unlinkedShop + ` and p.payload->>'Confirmed'='true'
  union all
  select b.batch_id,b.payload->>'Name',b.payload->>'SKU',d.payload->>'model',b.source_url,true
  from catalog.collection_items b join catalog.collection_items d using(batch_id)
- where b.item_kind='binding' and b.review_status='approved' and b.payload->>'Confirmed'='true'
+ where ($1::text[] is null or b.batch_id=any($1)) and b.item_kind='binding' and b.review_status='approved' and b.payload->>'Confirmed'='true'
  and d.item_kind='device' and d.review_status='approved' and b.item_key='cn/'||d.item_key
-)
-select coalesce(json_agg(json_build_object(
+), evidence as (
+select p.batch_id, json_build_object(
  'id',p.batch_id,'name',p.name,'sku',p.sku,'model',p.model,'url',p.source_url,
  'members',coalesce((select json_agg(json_build_object(
  'key',c.item_key,'code',split_part(c.payload->>'type',':',4),
@@ -36,7 +37,10 @@ select coalesce(json_agg(json_build_object(
  'url',c.source_url) order by c.item_key)
  from catalog.collection_items c where p.technical and c.batch_id=p.batch_id
  and c.item_kind='capability' and c.review_status='approved' and c.payload->>'kind'='DECLARES'),'[]')
-) order by p.batch_id),'[]') from products p`
+) as doc from products p)
+select coalesce(json_agg(doc order by batch_id) filter (where $1::text[] is null),'[]'),
+ coalesce(json_object_agg(batch_id,encode(sha256(convert_to(doc::text,'UTF8')),'hex')),'{}')
+ from evidence`
 
 const ragURL = "http://127.0.0.1:8000"
 
@@ -67,8 +71,8 @@ func logRAGStartup() {
 		"weights_MB", status.WeightsMB, "process_rss_MB", status.RSSMB, "startup_ms", status.StartupMs)
 }
 
-func searchRAG(ctx context.Context, client *http.Client, input []byte) (map[string]json.RawMessage, int) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ragURL+"/search", bytes.NewReader(input))
+func callRAG(ctx context.Context, client *http.Client, path string, input []byte) (map[string]json.RawMessage, int) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ragURL+path, bytes.NewReader(input))
 	if err != nil {
 		return nil, http.StatusInternalServerError
 	}
@@ -83,7 +87,7 @@ func searchRAG(ctx context.Context, client *http.Client, input []byte) (map[stri
 		return nil, http.StatusServiceUnavailable
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusConflict {
 		return nil, resp.StatusCode
 	}
 	var result map[string]json.RawMessage
@@ -96,14 +100,16 @@ func searchRAG(ctx context.Context, client *http.Client, input []byte) (map[stri
 
 var ragSlot = make(chan struct{}, 1)
 
-func (s server) compareRAG(c *gin.Context) {
+func (s server) buildRAG(c *gin.Context)   { s.runRAG(c, "/index") }
+func (s server) compareRAG(c *gin.Context) { s.runRAG(c, "/search") }
+
+func (s server) runRAG(c *gin.Context, path string) {
 	started := time.Now()
 	var req struct {
-		Query    string          `json:"query"`
-		TopK     int             `json:"topK"`
-		Products json.RawMessage `json:"products"`
+		Query string `json:"query"`
+		TopK  int    `json:"topK"`
 	}
-	if c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.Query) == "" || utf8.RuneCountInString(req.Query) > 200 || req.TopK < 1 || req.TopK > 10 {
+	if path == "/search" && (c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.Query) == "" || utf8.RuneCountInString(req.Query) > 200 || req.TopK < 1 || req.TopK > 10) {
 		c.JSON(400, gin.H{"error": "请输入 1 至 200 字的问题，Top K 范围为 1 至 10"})
 		return
 	}
@@ -115,35 +121,65 @@ func (s server) compareRAG(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	sqlStart := time.Now()
-	if err := s.db.QueryRow(ctx, ragDataset).Scan(&req.Products); err != nil {
-		fail(c, err)
-		return
-	}
-	sqlTime := time.Since(sqlStart)
-	if string(req.Products) == "[]" {
-		c.JSON(422, gin.H{"error": "暂无已审核且已确认的商品，请先完成商品审核"})
-		return
-	}
+	var sqlTime time.Duration
 	req.Query = strings.TrimSpace(req.Query)
 	input, err := json.Marshal(req)
+	if path == "/index" {
+		sqlStart := time.Now()
+		var products, versions json.RawMessage
+		if err := s.db.QueryRow(ctx, ragDataset, nil).Scan(&products, &versions); err != nil {
+			fail(c, err)
+			return
+		}
+		sqlTime = time.Since(sqlStart)
+		if string(products) == "[]" {
+			c.JSON(422, gin.H{"error": "暂无已审核且已确认的商品，请先完成商品审核"})
+			return
+		}
+		input, err = json.Marshal(gin.H{"products": products, "versions": versions})
+	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
 	searchStart := time.Now()
-	response, status := searchRAG(ctx, ragHTTP, input)
+	response, status := callRAG(ctx, ragHTTP, path, input)
 	searchTime := time.Since(searchStart)
 	if status != http.StatusOK {
 		message := "检索服务不可用，请检查 Docker 中的 rag 和 qdrant 服务"
 		switch status {
 		case http.StatusTooManyRequests:
 			message = "本地模型正在检索，请稍后重试"
+		case http.StatusConflict:
+			message = "索引未就绪，请先构建索引"
 		case http.StatusGatewayTimeout:
 			message = "检索超时，请稍后重试"
 		}
 		c.JSON(status, gin.H{"error": message})
 		return
+	}
+	if path == "/search" {
+		sqlStart := time.Now()
+		expected, err := hitVersions(response, req.TopK)
+		if err != nil {
+			c.JSON(502, gin.H{"error": "检索结果缺少有效证据"})
+			return
+		}
+		ids := make([]string, 0, len(expected))
+		for id := range expected {
+			ids = append(ids, id)
+		}
+		var current map[string]string
+		var unused json.RawMessage
+		if err := s.db.QueryRow(ctx, ragDataset, ids).Scan(&unused, &current); err != nil {
+			fail(c, err)
+			return
+		}
+		if !maps.Equal(current, expected) {
+			c.JSON(409, gin.H{"error": "命中商品的审核状态或证据已变化，请重新构建索引"})
+			return
+		}
+		sqlTime = time.Since(sqlStart)
 	}
 	response["timing"], _ = json.Marshal(gin.H{
 		"sqlMs":     sqlTime.Seconds() * 1000,
@@ -151,4 +187,25 @@ func (s server) compareRAG(c *gin.Context) {
 		"serverMs":  time.Since(started).Seconds() * 1000,
 	})
 	c.JSON(200, response)
+}
+
+func hitVersions(response map[string]json.RawMessage, k int) (map[string]string, error) {
+	versions := make(map[string]string)
+	for _, key := range []string{"vector", "hybrid"} {
+		var hits []struct {
+			Doc     struct{ ID string }
+			Version string
+		}
+		if json.Unmarshal(response[key], &hits) != nil || len(hits) == 0 || len(hits) > k {
+			return nil, errors.New("invalid ranking")
+		}
+		for _, hit := range hits {
+			id := hit.Doc.ID
+			if id == "" || hit.Version == "" || (versions[id] != "" && versions[id] != hit.Version) {
+				return nil, errors.New("invalid evidence version")
+			}
+			versions[id] = hit.Version
+		}
+	}
+	return versions, nil
 }

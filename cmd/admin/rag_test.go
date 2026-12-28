@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,7 @@ func TestRAGService(t *testing.T) {
 	}{
 		{"ready", 200, `{"stages":[],"startup":{"rssMB":480}}`, 200},
 		{"invalid", 200, `{}`, 502},
+		{"missing", 409, "", 409},
 		{"busy", 429, "", 429},
 		{"down", 503, "", 502},
 		{"timeout", 0, "", 504},
@@ -50,10 +52,24 @@ func TestRAGService(t *testing.T) {
 				}
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}
-			_, status := searchRAG(t.Context(), client, []byte("{}"))
+			_, status := callRAG(t.Context(), client, "/search", []byte("{}"))
 			if status != tc.want {
 				t.Fatalf("got %d, want %d", status, tc.want)
 			}
 		})
+	}
+}
+
+func TestRAGVersions(t *testing.T) {
+	row := json.RawMessage(`[{"doc":{"id":"a"},"version":"1"}]`)
+	response := map[string]json.RawMessage{"vector": row, "hybrid": row}
+	if got, err := hitVersions(response, 1); err != nil || len(got) != 1 || got["a"] != "1" {
+		t.Fatal(got, err)
+	}
+	for _, invalid := range []string{`[]`, `[{}]`, `[{"doc":{"id":"a"},"version":"2"}]`, `[{},{}]`} {
+		response["hybrid"] = json.RawMessage(invalid)
+		if _, err := hitVersions(response, 1); err == nil {
+			t.Fatal(invalid)
+		}
 	}
 }

@@ -13,10 +13,11 @@ class ServiceTest(unittest.TestCase):
         self.runtime = factory.return_value
         self.runtime.status = {"model": "test", "bgeDeltaMB": 123.45}
         self.runtime.encode.return_value = [[1., 0.]]
-        self.runtime.cosine.return_value = ([.9], 0)
+        self.runtime.index.search.return_value = {"stages": []}
         self.client = self.enterContext(TestClient(service.app))
         self.client.headers["X-HomePilot"] = "admin"
-        self.payload = dict(query="开关", topK=1, products=[
+        self.payload = dict(query="开关", topK=1)
+        self.build = dict(versions={"1": "v"}, products=[
             dict(id="1", name="开关", sku=None, model=None, url="", members=[])])
 
     def test_startup_is_shared_and_excluded_from_query(self):
@@ -30,7 +31,7 @@ class ServiceTest(unittest.TestCase):
             self.assertNotIn("model", [s["name"] for s in result["stages"]])
         self.assertEqual(self.client.post("/embed", json={"texts": ["开关"]}).json()["vectors"], [[1., 0.]])
         self.factory.assert_called_once()
-        self.assertEqual(self.runtime.cosine.call_count, 2)
+        self.assertEqual(self.runtime.index.search.call_count, 2)
 
     def test_invalid_inputs_do_not_sync(self):
         for change in [dict(products=[]), dict(query=" "), dict(topK=11), dict(products=[{}])]:
@@ -38,11 +39,18 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.client.post("/embed", json={"texts": [" "]}).status_code, 422)
         self.assertEqual(self.client.post("/search", json=self.payload,
                                           headers={"Origin": "http://other.test"}).status_code, 403)
-        self.runtime.cosine.assert_not_called()
+        self.runtime.index.search.assert_not_called()
 
     def test_failed_query_releases_slot(self):
-        self.runtime.cosine.side_effect = [OSError("internal failure"), ([.9], 0)]
+        self.runtime.index.search.side_effect = [OSError("internal failure"), {"stages": []}]
         response = self.client.post("/search", json=self.payload)
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("internal failure", response.text)
         self.assertEqual(self.client.post("/search", json=self.payload).status_code, 200)
+
+    def test_build_is_explicit(self):
+        self.runtime.index.build.return_value = {"count": 1}
+        self.assertEqual(self.client.post("/index", json=self.build).status_code, 200)
+        self.runtime.index.build.assert_called_once_with(self.build["products"], {"1": "v"})
+        self.assertEqual(self.client.post("/index", json=dict(self.build, products=[])).status_code, 422)
+        self.runtime.index.search.assert_not_called()

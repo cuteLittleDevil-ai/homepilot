@@ -66,3 +66,50 @@ class VectorIndexTest(unittest.TestCase):
         self.assertNotEqual(first, second)
         (path / "tokenizer.json").write_text("{}")
         self.assertNotEqual(second, vector_index.fingerprint(path))
+
+
+class HybridTest(unittest.TestCase):
+    def setUp(self):
+        self.db = QdrantClient(":memory:")
+        self.addCleanup(self.db.close)
+        self.calls = []
+        self.products = [dict(id=str(i), name=t, sku=None, model=None, url="", members=[])
+                         for i, t in enumerate(["智能开关", "智能插座", "智能开关"])]
+        self.versions = {p["id"]: "v" for p in self.products}
+        self.index = vector_index.HybridIndex(self.db, "r", self.encode)
+
+    def encode(self, texts):
+        self.calls.extend(texts)
+        return [[1., float("插座" in t)] + [0.] * 510 for t in texts]
+
+    def test_reopen_and_query_only(self):
+        with self.assertRaises(vector_index.IndexUnavailable):
+            self.index.search("智能", 1)
+        self.assertEqual(self.index.build(self.products, self.versions)["encoded"], 2)
+        self.index = vector_index.HybridIndex(self.db, "r", self.encode)
+        self.assertEqual(self.index.build(self.products, self.versions)["encoded"], 0)
+        self.calls.clear()
+        result = self.index.search("智能开关 开关", 10)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(result["vector"]), 3)
+        import compare
+        scores = compare.bm25("智能开关 开关", list(compare.chunks(self.products)))
+        for row in result["hybrid"]:
+            self.assertAlmostEqual(scores[int(row["doc"]["id"])], row["bmScore"], places=5)
+        result = self.index.search("unknown", 3)
+        self.assertEqual(result["vector"], result["hybrid"])
+        with self.assertRaises(vector_index.IndexUnavailable):
+            vector_index.HybridIndex(self.db, "new", self.encode).search("智能", 1)
+
+    def test_rebuild_reuses_and_isolates_generations(self):
+        self.index.build(self.products, self.versions)
+        self.products[0]["name"] = "灯"
+        self.index.encode = lambda _: self.fail("broken encoder")
+        with self.assertRaises(AssertionError):
+            self.index.build(self.products, self.versions)
+        self.index.encode = self.encode
+        self.assertEqual(self.index.search("开关", 1)["vector"][0]["doc"]["name"], "智能开关")
+        self.assertEqual(self.index.build(self.products[:2], {"0": "w", "1": "v"})["encoded"], 1)
+        rows = self.index.search("开关", 3)["hybrid"]
+        self.assertEqual([h["doc"]["id"] for h in rows], ["0", "1"])
+        self.assertTrue(all(h["bmRank"] is None for h in rows))
