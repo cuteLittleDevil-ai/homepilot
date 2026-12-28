@@ -40,6 +40,13 @@ func main() {
 	}
 	gin.SetMode(gin.ReleaseMode)
 	sched := newScheduler(mishop.DefaultDir, db)
+	if snap, e := readShop(); e == nil {
+		if added, e := catalog.SyncModels(context.Background(), db, snap.Items); e != nil {
+			slog.Warn("自动关联失败", "error", e)
+		} else {
+			slog.Info("商城自动关联", "added", added)
+		}
+	}
 	sched.start(context.Background())
 	s := server{db: db, sched: sched}
 	if err := db.QueryRow(context.Background(), "select to_regclass('catalog.rag_outbox') is not null").Scan(&s.autoRAG); err != nil || !s.autoRAG {
@@ -82,6 +89,8 @@ func (s server) routes(addr string) http.Handler {
 	r.Static("/assets", "admin/dist/assets")
 	r.GET("/api/overview", s.overview)
 	r.GET("/api/mi-shop", s.shop)
+	r.GET("/api/mi-shop/associations", s.associations)
+	r.POST("/api/mi-shop/unlink", s.unlink)
 	r.POST("/api/mi-shop/review", s.admitShop)
 	r.POST("/api/mi-shop/sync-prices", s.syncShopPrices)
 	r.GET("/api/schedule", s.getSchedule)
@@ -90,6 +99,7 @@ func (s server) routes(addr string) http.Handler {
 	r.GET("/api/mi-shop/unlinked", s.unlinked)
 	r.GET("/api/prices/:batch", s.priceHistory)
 	r.GET("/api/community/index", s.communityIndex)
+	r.GET("/api/community/suggestions", s.suggestions)
 	r.GET("/api/community/match", s.communityMatch)
 	r.POST("/api/review", s.review)
 	r.GET("/api/preview", s.preview)

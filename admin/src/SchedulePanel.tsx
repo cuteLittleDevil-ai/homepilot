@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Alert, App, Button, Drawer, Input, InputNumber, Switch, Table, Tag } from 'antd'
 import { ClockCircleOutlined, PlayCircleOutlined, SaveOutlined } from '@ant-design/icons'
 import { categoryName } from './categories'
@@ -80,6 +80,15 @@ export function SchedulePanel({ rev, onDone }: { rev: number; onDone?: () => voi
     const timer = setInterval(() => setTick((v) => v + 1), 1500)
     return () => clearInterval(timer)
   }, [data?.running])
+  const awaitingResult = useRef(false)
+  useEffect(() => {
+    if (!data) return
+    if (data.running) awaitingResult.current = true
+    else if (awaitingResult.current) {
+      awaitingResult.current = false
+      onDone?.()
+    }
+  }, [data, onDone])
   const activeRun = data?.runs?.find((r) => r.status === 'running')
 
   const save = async () => {
@@ -101,8 +110,8 @@ export function SchedulePanel({ rev, onDone }: { rev: number; onDone?: () => voi
     try {
       await api('schedule/run', {})
       message.success('已启动手动采集与变化记录，稍候自动刷新结果')
+      awaitingResult.current = true
       setTick((v) => v + 1)
-      onDone?.()
     } catch (e) {
       message.error((e as Error).message)
     } finally {

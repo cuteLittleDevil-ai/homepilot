@@ -16,6 +16,11 @@ func (s server) items(c *gin.Context) {
 	kind, status := c.DefaultQuery("kind", "device"), c.Query("status")
 	queue := c.Query("queue")
 	onlyCommunity := c.Query("community")
+	association := c.Query("association")
+	if association != "" && (queue != "products" || (association != "auto" && association != "manual" && association != "none")) {
+		bad(c, "无效的关联状态")
+		return
+	}
 	validQueue := queue == "" || (kind == "device" && (queue == "products" || queue == "review" || queue == "ready" || queue == "missing"))
 	validCommunity := onlyCommunity == "" || (onlyCommunity == "1" && (queue == "ready" || queue == "missing"))
 	if !validQueue || !validCommunity || err != nil || page < 1 || page > 100000 || (kind != "device" && kind != "capability") || len(c.Query("q")) > 180 {
@@ -56,17 +61,18 @@ func (s server) items(c *gin.Context) {
  or (b.item_key is null and (($6='ready' and n>0) or ($6='missing' and n is null))))
  union all
  select p.batch_id,p.item_key,p.item_kind,p.review_status,p.captured_at,
- null::text,null::jsonb,p.payload->'Quote'->>'category',p.payload,0,null::jsonb
- from catalog.collection_items p where $6 in ('products','review') and `+unlinkedShop+`
+ a.payload->>'model',null::jsonb,p.payload->'Quote'->>'category',p.payload,0,null::jsonb
+ from catalog.collection_items p left join catalog.collection_items a on a.batch_id=p.batch_id and a.item_kind='auto_model' and a.review_status='pending' where $6 in ('products','review') and `+unlinkedShop+`
  ), filtered as (
- select * from scoped where ($2='' or status=$2)
+ select * from scoped where ($9='' or ($9='manual' and kind='device') or ($9='none' and kind='shop_product' and model is null) or ($9='auto' and kind='shop_product' and model is not null))
+ and ($2='' or status=$2)
  and ($3='' or strpos(lower(concat_ws(' ',model,key,batch,member->>'type',binding->>'Brand',binding->>'Name',binding->>'SKU',binding->>'Protocols')),lower($3))>0)
  and ($4='' or category=$4)
  and (not $7::bool or lower(model)=any($8::text[])))
  select json_build_object('total',(select count(*) from filtered),
  'items',coalesce((select json_agg(t) from (select * from filtered order by capabilities desc,model,version desc,key,batch limit 15 offset $5)t),'[]'),
  'categories',(select json_agg(distinct category order by category) from scoped))`,
-		kind, status, c.Query("q"), c.Query("category"), (page-1)*15, queue, onlyCommunity == "1", communityModels)
+		kind, status, c.Query("q"), c.Query("category"), (page-1)*15, queue, onlyCommunity == "1", communityModels, association)
 }
 
 func (s server) detail(c *gin.Context) {
@@ -75,7 +81,7 @@ func (s server) detail(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	s.query(c, `select json_build_object('hints',$2::jsonb,'device',d,'binding',(select payload from catalog.collection_items where batch_id=d.batch_id and item_kind='binding'),'members',coalesce((
+	s.query(c, `select json_build_object('hints',$2::jsonb,'device',d,'binding',(select payload from catalog.collection_items where batch_id=d.batch_id and item_kind='binding' and review_status='approved'),'members',coalesce((
  select json_agg(i order by (payload->>'siid')::int,payload->>'memberKind',(payload->>'iid')::int)
  from catalog.collection_items i where batch_id=d.batch_id and item_kind='capability'),'[]'),
  'history',coalesce((select json_agg(json_build_object('captured',p.captured_at,'status',p.review_status,'batch',p.batch_id,'payload',p.payload) order by p.captured_at desc)

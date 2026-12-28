@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -11,7 +12,7 @@ import (
 )
 
 const unlinkedShop = `p.item_kind='shop_product' and p.review_status='approved'
- and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link')`
+ and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link' and l.review_status='approved')`
 
 func (s server) unlinked(c *gin.Context) {
 	s.query(c, `select coalesce(json_agg(json_build_object('batch',p.batch_id,'binding',p.payload-'Quote','goodsId',p.payload->'Quote'->'goodsId','category',p.payload->'Quote'->'category') order by p.reviewed_at desc),'[]')
@@ -59,7 +60,13 @@ func (s server) admitShop(c *gin.Context) {
 	}
 	for _, item := range snapshot.Items {
 		if item.GoodsID == r.GoodsID {
-			reviewResult(c, catalog.AdmitShop(c.Request.Context(), s.db, r, item), 1)
+			err := catalog.AdmitShop(c.Request.Context(), s.db, r, item)
+			if err == nil {
+				if _, e := catalog.SyncModels(c.Request.Context(), s.db, nil); e != nil {
+					slog.Warn("入库后关联失败", "error", e)
+				}
+			}
+			reviewResult(c, err, 1)
 			return
 		}
 	}

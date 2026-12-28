@@ -75,12 +75,16 @@ func Review(ctx context.Context, db *pgxpool.Pool, d Decision) error {
 	}
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if d.ShopBatch != "" {
-			// One immutable link per shop SKU. A failed device review rolls it back too.
+			// Serialize explicit re-linking after a removal. Retain revoked links.
+			if _, err := tx.Exec(ctx, `select 1 from catalog.collection_items where batch_id=$1 and item_kind='shop_product' for update`, d.ShopBatch); err != nil {
+				return err
+			}
 			link, _ := json.Marshal(d.Items[0])
 			tag, err := tx.Exec(ctx, `insert into catalog.collection_items
  (batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,reviewed_at,review_note,content_hash)
- select batch_id,'link','shop_link',$2,$3,now(),'approved',now(),$4,$5 from catalog.collection_items
+ select batch_id,'link/'||$6,'shop_link',$2,$3,now(),'approved',now(),$4,$5 from catalog.collection_items
  where batch_id=$1 and item_kind='shop_product' and review_status='approved'
+ and not exists(select 1 from catalog.collection_items where batch_id=$1 and item_kind='shop_link' and review_status='approved')
  and exists(select 1 from catalog.collection_items where batch_id=$6 and item_kind='capability')
  on conflict do nothing`, d.ShopBatch, link, d.Binding.URL, d.Note, hash(link), d.Items[0].Batch)
 			if err != nil {

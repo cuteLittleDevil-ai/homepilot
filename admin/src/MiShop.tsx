@@ -1,3 +1,4 @@
+import {Association,useAssociations} from './Association'
 import {Review} from './Review'
 import {useState} from 'react'
 import {Alert,App,Button,Drawer,Empty,Input,Select,Spin,Table,Tag} from 'antd'
@@ -37,13 +38,16 @@ function Hints({item}:{item:Item}){
 
 export function MiShop({rev,onAdmit}:{rev:number,onAdmit?:()=>void}){
  const {message}=App.useApp()
- const {data,error}=useData<Snapshot>('mi-shop',rev)
+ const [version,update]=useState(0)
+ const links=useAssociations(rev+version)
+ const {data,error}=useData<Snapshot>('mi-shop',rev+version)
  const [q,search]=useState(''),[category,select]=useState(''),[row,show]=useState<Item>(),[syncing,setSyncing]=useState(false)
  const syncPrices=async()=>{
   setSyncing(true)
   try{
    const r=await api<{total:number,newProducts:number,unchanged:number,priceUpdated:number,pendingAnomaly:number}>('mi-shop/sync-prices',{})
    message.success(`价格同步完成：变动 ${r.priceUpdated} 条，异常待核 ${r.pendingAnomaly} 条，未变 ${r.unchanged} 条，新商品 ${r.newProducts} 条`)
+   update(v=>v+1)
    onAdmit?.()
   }catch(e){message.error((e as Error).message)}finally{setSyncing(false)}
  }
@@ -58,12 +62,13 @@ export function MiShop({rev,onAdmit}:{rev:number,onAdmit?:()=>void}){
    <Input allowClear prefix={<SearchOutlined/>} placeholder="搜索商品名称或商城编号" value={q} onChange={e=>search(e.target.value)}/>
    <Select value={category} onChange={select} options={['',...categories].map(value=>({value,label:value?categoryName(value):'全部品类'}))}/>
    <Button loading={syncing} onClick={syncPrices}>同步价格变化</Button>
-   <small>共 {fmt(items.length)} 个规格 · {data.capturedAt&&date(data.capturedAt)}</small>
+   <small>共 {fmt(items.length)} 个规格{links.loaded&&` · 已关联 ${items.filter(x=>links.find(x.goodsId)).length} 个`} · {data.capturedAt&&date(data.capturedAt)}</small>
   </div>
+  {links.error&&<Alert type="warning" title={links.error}/>}
   <Table<Item> rowKey="goodsId" dataSource={items} scroll={{x:810}} pagination={{pageSize:12,showSizeChanger:false}} columns={[
    {title:'商品规格',render:(_,x)=><><b>{x.name}</b><br/><small>{categoryName(x.category)} · {x.goodsId}</small></>},
    {title:'商城售价',width:138,sorter:(a,b)=>(a.priceFen??Infinity)-(b.priceFen??Infinity),render:(_,x)=><><b style={{color:'#087e78'}}>{money(x.priceFen)}</b>{x.marketPriceFen!=null&&x.priceFen!=null&&x.marketPriceFen>x.priceFen&&<div><small><del>{money(x.marketPriceFen)}</del></small></div>}</>},
-   {title:'协议线索',width:190,render:(_,x)=><Hints item={x}/>},
+   {title:'技术型号',width:230,render:(_,x)=>links.loaded?<Association id={x.goodsId} link={links.find(x.goodsId)}/>:null},
    {title:'库存提示',width:104,render:(_,x)=>x.onSale===false?'未在售':x.stock==null?'未知':x.stock?'有货':'暂无库存'},
    {title:'操作',width:onAdmit?248:220,render:(_,x)=><>{action(x)}<Button type="link" onClick={()=>show(x)}>详情</Button>{external(x.url,'商城')}</>}
   ]}/>
@@ -71,6 +76,8 @@ export function MiShop({rev,onAdmit}:{rev:number,onAdmit?:()=>void}){
   <Drawer title="商城规格与来源" size={520} footer={row&&onAdmit?action(row):null} open={!!row} onClose={()=>show(undefined)}>
    {row&&<>
     <h3>{row.name}</h3>
+    {links.loaded&&<Association id={row.goodsId} link={links.find(row.goodsId)} done={()=>{show(undefined);update(v=>v+1)}}/>}
+    <Hints item={row}/>
     <p>{row.family} · {categoryName(row.category)}</p>
     <p>售价　<b>{money(row.priceFen)}</b>　市场价　{money(row.marketPriceFen)}</p>
     <p>商城商品编号　{row.goodsId}　SKU　{row.storeSku||'未知'}</p>

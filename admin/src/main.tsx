@@ -135,6 +135,14 @@ function ReviewCenter({rev}:{rev:number}) {
       ]} />
     )
 }
+function ShopPage({rev}:{rev:number}){
+  const [version,update]=useState(0)
+  return <>
+    <SchedulePanel rev={rev} onDone={()=>update(v=>v+1)}/>
+    <MiShop rev={rev+version}/>
+  </>
+}
+
 const pages = [
   {
     id: 'home',
@@ -148,18 +156,13 @@ const pages = [
     title: '商城采集',
     icon: ShoppingOutlined,
     hint: '小米商城公开报价、每日定时采集配置及新增与价格变化记录。',
-    view: (rev: number) => (
-      <>
-        <SchedulePanel rev={rev} />
-        <MiShop rev={rev} />
-      </>
-    ),
+    view: (rev: number) => <ShopPage rev={rev} />,
   },
   {
     id: 'devices',
     title: '商品目录',
     icon: DatabaseOutlined,
-    hint: '查看已核实的国行商品及价格、协议来源',
+    hint: '自动匹配技术型号。发现错误时，在商品详情中解除关联。',
     view: (rev: number) => <Devices rev={rev} />,
   },
   {
@@ -173,7 +176,7 @@ const pages = [
     id: 'technical',
     title: '技术资料',
     icon: FolderOpenOutlined,
-    hint: '尚未关联国行商品的 MIoT 规格。仅供查阅，不计入商品审核进度。',
+    hint: '尚未人工确认的 MIoT 规格。自动关联不会改变审核状态。',
     view: (rev: number) => <Devices key={rev} rev={rev} technical />,
   },
   {
@@ -210,7 +213,7 @@ function Shell() {
     addEventListener('hashchange', change)
     return () => removeEventListener('hashchange', change)
   }, [])
-  const page = pages.find((p) => '#' + p.id === hash) || pages[0]
+  const page = pages.find((p) => '#' + p.id === hash.split('?')[0]) || pages[0]
   return (
     <div className="layout">
       <aside>
@@ -241,7 +244,7 @@ function Shell() {
             刷新
           </Button>
         </header>
-        <div key={page.id}>{page.view(rev)}</div>
+        <div key={hash}>{page.view(rev)}</div>
       </main>
     </div>
   )

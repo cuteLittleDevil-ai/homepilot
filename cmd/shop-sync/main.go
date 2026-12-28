@@ -15,6 +15,7 @@ import (
 
 func main() {
 	dir := flag.String("dir", mishop.DefaultDir, "mi-shop snapshot directory")
+	modelsOnly := flag.Bool("models-only", false, "match models without updating prices")
 	flag.Parse()
 	raw, err := os.ReadFile(filepath.Join(*dir, "snapshot.json"))
 	if err != nil {
@@ -33,6 +34,15 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
+	if *modelsOnly {
+		n, err := catalog.SyncModels(ctx, db, snap.Items)
+		if err != nil {
+			slog.Error("自动关联失败", "error", err)
+			os.Exit(1)
+		}
+		fmt.Printf("auto_models=%d\n", n)
+		return
+	}
 	report, err := catalog.SyncShopPrices(ctx, db, snap.Items)
 	if err != nil {
 		slog.Error("shop-sync failed", "error", err)

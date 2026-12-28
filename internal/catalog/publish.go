@@ -33,7 +33,7 @@ const eligible = `with eligible as (
 ), standalone_shop as (
  select p.batch_id from catalog.collection_items p
  where p.item_kind='shop_product' and p.review_status='approved' and p.payload->>'Confirmed'='true'
- and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link')
+ and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link' and l.review_status='approved')
 ), linked_shop as (
  select l.batch_id from catalog.collection_items l
  where l.item_kind='shop_link' and l.review_status='approved'

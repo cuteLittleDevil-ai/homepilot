@@ -1,8 +1,9 @@
-import {useEffect,useMemo,useState} from 'react'
+import {useMemo,useState} from 'react'
 import {Alert,App,Button,Checkbox,Form,Input,Modal,Select,Tag} from 'antd'
 import type {Row,Product} from './Devices'
 import {categoryName} from './categories'
 import type {Item} from './MiShop'
+import {Mapping,rankMapping,type Suggestions} from './Mapping'
 import {api,useData} from './api'
 
 const protocols=['Wi-Fi','Wi-Fi 2.4 GHz','Wi-Fi 5 GHz','蓝牙','低功耗蓝牙（BLE）','蓝牙 Mesh','Zigbee','Thread','Matter','以太网','红外']
@@ -32,39 +33,20 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
   return ''
  },[approving,row?.model,item,watchedSku])
  const community=useData<CommunityMatch>(communityPath)
- const communitySkus=useMemo(()=>{
-  const set=new Set<string>()
-  for(const m of community.data?.matches||[]){
-   for(const s of m.skus||[])set.add(s.toLowerCase())
-  }
-  return set
- },[community.data])
+ const mapping=useData<Suggestions>(link&&approving&&row?'community/suggestions?batch='+encodeURIComponent(row.batch):'')
+ const selected=Form.useWatch('shopBatch',form)
  const ranked=useMemo(()=>{
-  if(!row || !existing.data)return []
-  const clean=(s:string)=>s.toLowerCase().replace(/小米|米家|xiaomi|mijia|\s|[-_（）()]/g,'')
-  const target=clean(row.model)
-   return existing.data.map(x=>{
-   const skuHit=!!x.binding.SKU&&communitySkus.has(x.binding.SKU.trim().toLowerCase())
-   const name=clean(x.binding.Name)
-   const tokens=target.match(/[a-z0-9]+|[\u4e00-\u9fff]{2,}/g)||[]
-   const overlap=tokens.filter(t=>name.includes(t)).reduce((n,t)=>n+t.length,0)
-   const exact=target===name?100:0
-   const categoryMatch=x.category===row.category?12:0
-   return {...x,skuHit,score:(skuHit?200:0)+exact+overlap+categoryMatch}
-  }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.binding.Name.localeCompare(b.binding.Name,'zh-CN')).slice(0,5)
- },[row,existing.data,communitySkus])
+  if(!row||!existing.data)return []
+  return existing.data.map(x=>({...x,...rankMapping(row.model,mapping.data?.[x.batch])}))
+   .sort((a,b)=>b.score-a.score||Number(b.category===row.category)-Number(a.category===row.category)||a.binding.Name.localeCompare(b.binding.Name,'zh-CN'))
+ },[row,existing.data,mapping.data])
+ const selectedMatch=ranked.find(x=>x.batch===selected)
  const initial=item?{
    price:item.priceFen==null?undefined:(item.priceFen/100).toFixed(2),
    binding:{name:item.name,brand:item.name.match(/^(小米|米家)/)?.[0],url:item.url,
      priceURL:item.priceFen==null?undefined:item.url},
    note:'已核对小米商城商品规格及来源'
  }:undefined
- useEffect(()=>{
-  if(link && approving && ranked.length && !form.getFieldValue('shopBatch')){
-   const best=ranked[0]
-   if(best.score>=12)selectProduct(best.batch)
-  }
- },[link,approving,ranked])
  const selectProduct=(batch?:string)=>{
   const b=existing.data?.find(x=>x.batch===batch)?.binding
   form.setFieldsValue({shopBatch:batch,price:b?.PriceFen==null?'':(b.PriceFen/100).toFixed(2),
@@ -109,14 +91,17 @@ export function Review({rows=[],done,link=false,item}:{item?:Item,rows?:Row[],do
  {item&&<p>{categoryName(item.category)} · 商城编号 {item.goodsId}　<a href={item.url} target="_blank" rel="noreferrer">核对商城原页 ↗</a><br/><small>入库后可直接参与目录发布，技术型号可按需后续补绑。确认后无法在界面撤销。</small></p>}
  {link&&existing.error&&<p>{existing.error}</p>}
  {link&&!!existing.data?.length&&<Form.Item name="shopBatch" label="关联已入库商城商品（可选）">
- <Select allowClear showSearch={{optionFilterProp:'label'}} placeholder="搜索名称或商城编号，留空新建商品" options={(ranked.length?ranked:existing.data).map(x=>({value:x.batch,label:('skuHit' in x&&x.skuHit?'社区精确匹配 · ':x===ranked[0]?'建议 · ':'')+x.binding.Name+(x.binding.SKU?' · '+x.binding.SKU:'')+' · '+x.goodsId}))} onChange={selectProduct}/>
+ <Select allowClear showSearch={{optionFilterProp:'label'}} placeholder="搜索名称、型号或商城编号，留空新建商品" options={ranked.map(x=>({value:x.batch,label:(x.label?x.label+' · ':'')+x.binding.Name+' · '+x.goodsId+(mapping.data?.[x.batch]?.hints?.length?' · '+mapping.data[x.batch].hints?.map(h=>h.code).join(' / '):x.binding.SKU?' · '+x.binding.SKU:'')}))} onChange={selectProduct}/>
  </Form.Item>}
+ {link&&mapping.error&&<Alert type="warning" title="型号线索加载失败，请手动核对"/>}
+ {selectedMatch?.score===0&&<Alert type="warning" title="没有对应型号证据，请核实款式后手动填写"/>}
+ {selected&&<Mapping data={mapping.data?.[selected]}/>}
  {row&&<p><b>{categoryName(row.category)}</b>　{row.model} · V{row.version}</p>}
  {approving&&!!community.data?.matches?.length&&<Alert type="info" showIcon style={{marginBottom:12}} title={'开源社区对照命中（'+community.data.matches[0].source+'，仅作核对参考）'} description={<div>
   {community.data.matches.map((m,i)=><div key={i} style={{marginTop:i?6:0}}>
    <b>{m.brand} {m.name}</b>{m.region&&<Tag style={{marginLeft:6}}>{m.region}</Tag>}{m.protocol&&<Tag color="cyan" style={{marginLeft:4}}>{m.protocol}</Tag>}<br/>
    <small>零售型号：{m.skus.length?m.skus.join('、'):'无'}　MIoT：{m.models.length?m.models.join('、'):'无'}　<a href={m.sourceUrl} target="_blank" rel="noreferrer">核对原行 ↗</a></small>
-   {row&&!!m.skus.length&&<Button size="small" type="link" onClick={()=>applyCommunityHint(m)}>填入线索型号</Button>}
+   {row&&(!selected||(selectedMatch?.score||0)>=3)&&m.skus?.length===1&&<Button size="small" type="link" onClick={()=>applyCommunityHint(m)}>填入线索型号</Button>}
   </div>)}
   {item&&!!community.data.localMiot?.length&&<div style={{marginTop:6}}><small>本地已采集 MIoT：{community.data.localMiot.map(x=>x.model+' (V'+x.version+' · '+x.capabilities+'条接口)').join('、')}</small></div>}
  </div>}/>}

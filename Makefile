@@ -22,7 +22,7 @@ help:
 	  'make collect-mi  采集小米商城，KEYWORDS=智能开关 或 IDS=21006，OCR=1 启用 macOS 本地识图' \
 	  'make backfill-mi  按现有商城快照补齐详情图 OCR 缓存，保留快照' \
 	  'make sync-shop   对比最新商城快照：新商品留待审核，已有商品仅记录价格变化历史' \
-	  'make collect-community  拉取开源社区对照表（XiaomiGateway3 DEVICES.md）用于辅助映射' \
+	  'make collect-community  更新 XiaomiGateway3 与中文 MIoT 型号库' \
 	  'make import   把 OUT 中的快照导入 PostgreSQL 待审核区' \
 	  'make run      构建前后端并启动管理页面，默认 PORT=8090，需先启动 PostgreSQL，有本地模型时自动启动 RAG 服务'
 
@@ -50,16 +50,18 @@ import: importer
 	"$(BIN_DIR)/importer" -dir "$$OUT"
 
 run: admin frontend
+	@test -s .collector/community/miot-names.json || python3 scripts/miot-names.py || echo "中文型号库暂不可用，跳过自动关联"
 	@if [ -f .models/bge-small-zh-v1.5/model.safetensors ]; then docker compose up -d --build --wait rag; fi
 	"$(BIN_DIR)/admin" -port "$$PORT"
 
-collect-mi: mi-shop
+collect-mi: mi-shop shop-sync
 ifeq ($(OCR),1)
 	swiftc scripts/mi-shop-ocr.swift -o "$(BIN_DIR)/mi-shop-ocr"
 else ifneq ($(OCR),0)
 	$(error OCR 仅支持 0 或 1)
 endif
 	"$(BIN_DIR)/mi-shop" -out "$$SHOP_OUT" -keywords "$$KEYWORDS" -ids "$$IDS" -limit "$$LIMIT" $(if $(filter 1,$(OCR)),-ocr)
+	@if [ "$$SHOP_OUT" = ".collector/mi-shop" ] && [ -f .secrets/postgres_password ]; then "$(BIN_DIR)/shop-sync" -models-only -dir "$$SHOP_OUT"; fi
 
 backfill-mi: mi-shop
 	swiftc scripts/mi-shop-ocr.swift -o "$(BIN_DIR)/mi-shop-ocr"
@@ -69,5 +71,6 @@ sync-shop: shop-sync
 	"$(BIN_DIR)/shop-sync" -dir "$$SHOP_OUT"
 
 collect-community:
+	python3 scripts/miot-names.py
 	mkdir -p .collector/community
 	curl -fsSL https://raw.githubusercontent.com/AlexxIT/XiaomiGateway3/master/DEVICES.md -o .collector/community/xiaomi-gateway3-devices.md

@@ -196,7 +196,8 @@ func SyncShopPrices(ctx context.Context, db *pgxpool.Pool, items []mishop.Item) 
 			report.PriceUpdated++
 		}
 	}
-	return report, nil
+	_, err = SyncModels(ctx, db, items)
+	return report, err
 }
 
 type PricePoint struct {
