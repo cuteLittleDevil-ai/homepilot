@@ -80,7 +80,8 @@ function Neighborhood({ center, graph, expand }: { center: Entity; graph: View; 
 function Explorer({ graph, snapshot }: { graph: View; snapshot: string }) {
   const [path, setPath] = useState<string[]>([])
   const options = useMemo(() => graph.nodes.map(n => ({
-    label: n.id === defaultEntity ? defaultDevice.name + ' · ' + defaultDevice.model + ' · ' + defaultDevice.sku : n.id,
+    label: n.id === defaultEntity ? defaultDevice.name + ' · ' + defaultDevice.model + ' · ' + defaultDevice.sku
+      : n.id === defaultDevice.model ? defaultDevice.model + ' · MIoT 型号' : n.id,
     value: n.id,
   })), [graph])
   const center = graph.nodes.find(n => n.id === (path.at(-1) ?? defaultEntity))

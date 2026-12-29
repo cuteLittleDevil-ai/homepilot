@@ -111,6 +111,7 @@ function Neighborhood({ center, devices, choose, depth, page = 1 }: {
                 className={'device-node' + (i ? '' : ' center')} onClick={() => select(s.device.id)}
                 aria-pressed={route.includes(s)} aria-label={s.device.model}>
                 <b>{label(s.device)}</b><span>{s.device.model}</span>
+                {!i && s.device.model === defaultDevice.model && <span>{defaultDevice.sku}</span>}
                 {i > 0 && <i>{s.codes.length}</i>}
               </button>)}
             </div>)}
@@ -178,7 +179,7 @@ export function DeviceRelations({ models, path, compact = false }: { models: Mod
       <label htmlFor="center-device">中心设备</label>
       <Select id="center-device" style={{width:340,maxWidth:'100%'}} showSearch={{optionFilterProp:'label'}}
         value={chosen} onChange={value => {choose(value);setCompactPage(1)}} options={devices.map(d => ({value:d.id,
-          label: label(d) + ' · ' + d.model + (d.version ? ' · V' + d.version : '')}))} />
+          label: label(d) + ' · ' + d.model + (d.model === defaultDevice.model ? ' · ' + defaultDevice.sku : '') + (d.version ? ' · V' + d.version : '')}))} />
       <Segmented aria-label="关系深度" value={depth} onChange={setDepth}
         options={[1, 2, 3].map(value => ({value, label: value + ' 跳'}))} />
       <small>{devices.length} 个型号 · 同型号取首份规格，排除设备基础信息</small>
