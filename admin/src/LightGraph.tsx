@@ -2,7 +2,6 @@ import { defaultDevice, defaultEntity } from './graphDefault'
 import { useMemo, useState } from 'react'
 import { Alert, Button, Drawer, Empty, Pagination, Select, Spin, Tag } from 'antd'
 import { useData } from './api'
-import { Diagram } from './Diagram'
 
 type Evidence = { kind?: string; description: string; chunks: string[] }
 type Entity = Evidence & { id: string }
@@ -12,7 +11,6 @@ type View = {
   edges: Relation[]
   sources: Record<string, { name: string; url: string; text: string }>
 }
-const pageSize = 6
 const normalize = (value: string) => value.toLowerCase().replace(/\s/g, '')
 
 function Proof({ record, sources }: { record: Evidence; sources: View['sources'] }) {
@@ -39,26 +37,49 @@ function Proof({ record, sources }: { record: Evidence; sources: View['sources']
 }
 
 function Neighborhood({ center, graph, expand }: { center: Entity; graph: View; expand: (id: string) => void }) {
-  const [page, setPage] = useState(1)
-  const [active, select] = useState(0)
-  const links = graph.edges.filter(e => e.source === center.id || e.target === center.id)
-    .map(e => ({ ...e, neighbor: e.source === center.id ? e.target : e.source }))
-  const visible = links.slice((page - 1) * pageSize, page * pageSize)
-  const edge = visible[active]
+  const [selected, select] = useState('')
+  const levels: { entity: Entity; edge?: Relation; parent?: Entity }[][] = [[{ entity: center }]]
+  const seen = new Set([center.id])
+  for (let depth = 1; depth <= 3; depth++) {
+    const next: typeof levels[number] = []
+    for (const parent of levels[depth - 1]) for (const edge of graph.edges) {
+      const id = edge.source === parent.entity.id ? edge.target : edge.target === parent.entity.id ? edge.source : ''
+      if (!id || seen.has(id)) continue
+      const entity = graph.nodes.find(n => n.id === id)
+      if (entity) next.push({ entity, edge, parent: parent.entity })
+    }
+    if (!next.length) break
+    const unique = [...new Map(next.map(item => [item.entity.id, item])).values()].slice(0, depth === 1 ? 6 : 4)
+    unique.forEach(item => seen.add(item.entity.id))
+    levels.push(unique)
+  }
+  const steps = levels.flat().slice(1)
+  const active = steps.find(step => step.entity.id === selected) ?? steps[0]
+  const edge = active?.edge
+  const height = Math.max(430, ...levels.map(level => level.length * 64))
+  const y = (level: number, row: number) => (row + .5) * height / levels[level].length
   return <>
     <div className="toolbar">
-      <span>{links.length} 条候选关系</span>
-      {links.length > 0 && <small>点击节点查看关系，选择「展开关系」继续探索</small>}
+      <span>分层展示 {steps.length} 个关联实体</span>
+      <small>按 LightRAG 返回关系逐跳展开，最多 3 跳</small>
     </div>
-    <div className="explore light-explore">
-      {edge ? <Diagram center={center.id === defaultEntity ? defaultDevice.name : center.id} directed={false} active={active} select={select}
-        list={visible.map(e => ({ title: e.neighbor, caption: e.kind?.replaceAll(',', '、') || '相关', color: '#6954bd' }))} />
-        : <Empty description="该实体暂无关联节点" />}
-      <div className="inspector" key={page + '-' + active}>
+    <div className="relation-view light-explore">
+      {steps.length ? <div className="relation-scroll"><div className="relation-map" style={{ minWidth: levels.length * 176 }}>
+        <div className="relation-head">{levels.map((level, i) => <div key={i}>{i ? `第 ${i} 跳 · ${level.length}` : '中心实体'}</div>)}</div>
+        <div className="relation-body" style={{ height }}><svg width="100%" height="100%" viewBox={`0 0 ${levels.length * 200} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+          {levels.map((level, i) => level.map(item => { if (!item.parent) return null; const row = level.indexOf(item); const parentRow = levels[i - 1].findIndex(p => p.entity.id === item.parent!.id); const x = i * 200
+            return <path key={item.entity.id} d={`M${x-40} ${y(i-1,parentRow)} C${x} ${y(i-1,parentRow)} ${x-18} ${y(i,row)} ${x+40} ${y(i,row)}`} fill="none" stroke={active?.entity.id === item.entity.id ? '#6954bd' : '#afc1d3'} strokeWidth={active?.entity.id === item.entity.id ? 3 : 1.5} />
+          }))}
+        </svg>{levels.map((level, i) => <div className="relation-column" key={i}>{level.map(item => <button className={'device-node' + (!i ? ' center' : '')} key={item.entity.id} onClick={() => i && select(item.entity.id)} aria-pressed={active?.entity.id === item.entity.id}>
+          <b>{item.entity.id === defaultEntity ? defaultDevice.name : item.entity.id}</b>{i > 0 && <span>{item.edge?.kind?.replaceAll(',', '、') || '相关'}</span>}
+        </button>)}</div>)}</div>
+      </div>
+      </div> : <Empty description="该实体暂无关联节点" />}
+      <div className="inspector" key={active?.entity.id}>
         {edge && <>
           <Tag color="purple">候选关系</Tag>
-          <h3>{center.id} ↔ {edge.neighbor}</h3>
-          <Button size="small" type="primary" onClick={() => expand(edge.neighbor)}>展开关系</Button>
+          <h3>{active?.parent?.id} ↔ {active?.entity.id}</h3>
+          <Button size="small" type="primary" onClick={() => expand(active!.entity.id)}>展开关系</Button>
           <p>{edge.kind?.replaceAll(',', '、')}</p>
           <Proof record={edge} sources={graph.sources} />
         </>}
@@ -68,12 +89,6 @@ function Neighborhood({ center, graph, expand }: { center: Entity; graph: View; 
           <Proof record={center} sources={graph.sources} />
         </details>
       </div>
-    </div>
-    <div className="light-pages">
-      <Pagination size="small" showLessItems hideOnSinglePage total={links.length} current={page}
-        pageSize={pageSize} showSizeChanger={false} onChange={p => { setPage(p); select(0) }} />
-      {edge && <Select aria-label="查看本页关系" value={active} onChange={select}
-        options={visible.map((e, i) => ({ label: e.neighbor, value: i }))} />}
     </div>
   </>
 }
