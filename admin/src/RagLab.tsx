@@ -254,6 +254,7 @@ function resultColumns(result: Result): Column[] {
 function Results({result, onTime}: {result: Result; onTime: (key: Method) => void}) {
   const [selected, select] = useState<{method: Method; card: Card}>()
   const columns = resultColumns(result)
+  const [active, setActive] = useState<string>()
   return <>
     <div className="rag-grid">
       {columns.map(({key, caption, time, info, cards}) => <section key={key} className="rag-panel">
@@ -263,7 +264,10 @@ function Results({result, onTime}: {result: Result; onTime: (key: Method) => voi
           <Button type="link" size="small" onClick={() => onTime(key)}>{time} ›</Button>
         </div>
         {(info || !cards.length) && <p className="rag-source">{info || '暂无命中商品'}</p>}
-        {cards.map((card, i) => <button key={card.id} className="rag-card" title={card.name + ' · 查看证据'}
+        {cards.map((card, i) => <button key={card.id} className="rag-card"
+          data-active={active === card.id} onMouseEnter={() => setActive(card.id)} onMouseLeave={() => setActive(undefined)}
+          onFocus={() => setActive(card.id)} onBlur={() => setActive(undefined)}
+          title={card.name + ' · 查看证据'}
           onClick={() => select({method: key, card})}>
           <b>{i + 1}</b><strong>{card.name}</strong>
           <span>{card.metric}</span>
