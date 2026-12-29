@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Alert, App, Checkbox, Segmented, Modal, Progress, Switch, Button, Drawer, Input, Tabs, Select, Tag } from 'antd'
-import { SearchOutlined } from '@ant-design/icons'
+import { Alert, App, Dropdown, Checkbox, Segmented, Modal, Progress, Switch, Button, Drawer, Input, Tabs, Select, Tag } from 'antd'
+import { DownOutlined, SearchOutlined } from '@ant-design/icons'
 import { api, date, useData } from './api'
 import { routes, useRagTiming, type TimedResult } from './RagTiming'
 import './rag.css'
@@ -44,53 +44,68 @@ type IndexState = {
 }
 const examples = [
   {
-    query: '我想双击控制灯光，XMQBKG05LM 支持吗？',
+    label: 'Hybrid · 查型号',
+    query: 'XMQBKG05LM 支持双击吗？',
     sku: 'XMQBKG05LM',
-    hybrid: '「控制灯光」容易让向量检索优先找到灯具。BM25 能匹配零售型号和「双击」，帮助目标开关在融合后排到前面。',
-    graph: '图谱按「双击」查找设备，零售型号不参与图谱筛选。对照同一商品的规格，双击事件只能证明开关能上报双击，无法确认具体灯具能否联动。',
+    guide: '向量检索会找到许多提到双击的开关。BM25 还能匹配完整型号，观察融合后目标商品的名次变化。',
+    check: '点开目标商品核对型号和双击事件。系列商品页可能涵盖多款开关，仅凭排名无法确认支持双击。',
   },
   {
-    query: 'xiaomi.switch.pro3 支持双击吗',
-    hybrid: 'BM25 能匹配型号，向量能找到描述双击的文本。两路按名次融合，其他支持双击的型号也可能排在前面。',
-    graph: '限定 xiaomi.switch.pro3，再查双击事件。多条声明可能来自不同通道，未查到声明时只能说未知。',
-  },
-  {
+    label: 'KG-RAG · 找相似设备',
     query: '我已有 xiaomi.switch.pro3，想再买个开关，哪款和它的功能最相似？',
-    hybrid: '型号和「开关」能找回相关商品，也可能找回已有设备。文本相似度无法衡量两款设备共有多少功能。',
-    graph: '排除原型号，按双方规格中相同的能力数排序。可核对两端证据，功能相似仍需另查安装和兼容条件。',
+    guide: 'Hybrid 可能找回已有的开关。KG-RAG 排除原型号，按两款设备规格中共有的能力数量排序。',
+    check: '点开首位商品，对照两款开关的能力和规格来源。安装条件和兼容性仍需单独核实。',
+  },
+  {
+    scene: true,
+    label: 'LightRAG · 找联动设备',
+    query: '晚上回家开门自动亮灯，不用摸黑找开关，有哪些设备可以联动？',
+    guide: '把需求拆成感知开门、判断光线和执行亮灯。LightRAG 沿实体和关系查找原文，看看它找到了哪些不同角色的设备。',
+    check: '点开商品查看候选关系和原文，核对触发条件、灯具和网关要求。同一场景下的候选设备未必能直接联动。',
   },
 ]
+const capabilityExample = {
+  label: '能力核验',
+  query: 'xiaomi.switch.pro3 支持双击吗',
+  guide: 'KG-RAG 先限定 xiaomi.switch.pro3，再查双击事件。对比 Hybrid 是否还返回了其他型号。',
+  check: '点开商品核对事件所在的按键通道。多条声明可能来自不同通道，缺少声明时只能判为未知。',
+}
+
+function ExampleResult({example, result}: {example: typeof examples[number]; result: Result}) {
+  const {sku} = example
+  if (sku) {
+    const index = result.hybrid.findIndex(({doc}) => doc.sku === sku || (!doc.sku && !doc.detail && doc.text.split(/\s+/).includes(sku)))
+    const hit = result.hybrid[index]
+    if (!hit) return <>本次 Hybrid 返回的商品中未找到型号 {sku}。</>
+    return <>{sku} · {[hit.vectorRank && '向量第 ' + hit.vectorRank + ' 名',
+      hit.bmRank && 'BM25 第 ' + hit.bmRank + ' 名', 'Hybrid 第 ' + (index + 1) + ' 名'].filter(Boolean).join('、')}。</>
+  }
+  if (example.scene) {
+    const rows = result.light?.rows
+    if (!rows?.length) return <>{result.light?.message || '本次没有 LightRAG 候选商品。'}</>
+    return <>LightRAG 找到 {rows.length} 款候选商品，按排名展示前 {Math.min(rows.length, 3)} 款：{rows.slice(0, 3).map(row => row.name).join('、')}。</>
+  }
+  const top = result.graph?.rows?.[0]
+  const route = result.graphTrace?.route
+  if (top && route === 'related') return <>首位 {top.model} 与原型号共享 {top.edges.length} 项能力，
+    {top.hybridRank ? '在 Hybrid 排第 ' + top.hybridRank + ' 名' : '未出现在本次 Hybrid 结果中'}。</>
+  if (top && route === 'combined') {
+    const count = top.edges.filter(edge => memberCode(edge.capability) === 'double-click').length
+    if (count) return <>{top.model} 查到 {count} 条双击事件声明。</>
+  }
+  return <>{result.graph?.message || '本次没有足够的图谱证据。'}</>
+}
 
 function ExampleGuide({example, result}: {example: typeof examples[number]; result?: Result}) {
-  const first = result?.hybrid[0]
-  const rows = result?.graph?.rows ?? []
-  const top = rows[0]
-  const route = result?.graphTrace?.route
-  const sku = example.sku
-  const target = sku
-    ? result?.hybrid.find(hit => hit.doc.detail ? hit.doc.sku === sku : hit.doc.text.split(/\s+/).includes(sku))
-    : route === 'combined' && top?.hybridRank ? result?.hybrid[top.hybridRank - 1] : undefined
-  const matched = target && rows.find(row => row.id === target.doc.id)
-  const ranks = first && [
-    first.vectorRank && '向量第 ' + first.vectorRank + ' 名',
-    first.bmRank && 'BM25 第 ' + first.bmRank + ' 名',
-  ].filter(Boolean).join('、')
   return <div className="rag-guide">
     <div>
-      <b>Hybrid · 为什么这样排</b>
-      <p>{example.hybrid}</p>
-      {result && target && target.vectorRank && target.bmRank
-        ? <small>{sku ?? top.model} · 纯向量第 {target.vectorRank} 名，BM25 第 {target.bmRank} 名，Hybrid 第 {result.hybrid.indexOf(target) + 1} 名。</small>
-        : first && ranks && <small>本次首位「{first.doc.name}」{ranks}。</small>}
+      <b>{example.label}</b>
+      <p>{example.guide}</p>
     </div>
     <div>
-      <b>KG-RAG · 如何核实</b>
-      <p>{example.graph}</p>
-      {sku && matched?.edges.some(edge => memberCode(edge.capability) === 'double-click') &&
-        <small>{sku} 对应 {matched.model}，本次找到双击事件声明。</small>}
-      {top && route === 'combined' && <small>{top.model} 查到 {top.edges.length} 条双击声明。</small>}
-      {result && top && route === 'related' && <small>首位 {top.model} 共享 {top.edges.length} 项能力，
-        {top.hybridRank ? '在 Hybrid 排第 ' + top.hybridRank + ' 名' : '未出现在本次 Hybrid 结果中'}。</small>}
+      <b>{result ? '本次结果' : '如何核实'}</b>
+      {result && <p><ExampleResult example={example} result={result} /></p>}
+      <small>{example.check}</small>
     </div>
   </div>
 }
@@ -410,7 +425,7 @@ function TrialPicker({close, started}: {close: () => void; started: (job: LightJ
 export function RagLab() {
   const timing = useRagTiming()
   const [query, setQuery] = useState(examples[0].query)
-  const example = examples.find(item => item.query === query.trim())
+  const example = [...examples, capabilityExample].find(item => item.query === query.trim())
   const [matrix, setMatrix] = useState(false)
   const [visible, setVisible] = useState(methodKeys)
   const [topK, setTopK] = useState(5)
@@ -514,9 +529,17 @@ export function RagLab() {
       </div>
       <div className="rag-examples">
         <small>示例</small>
-        {examples.map(({query: q}, i) =>
+        {examples.map(({query: q, label}) =>
           <Button key={q} size="small" type="text" title={q} aria-pressed={example?.query === q}
-            disabled={busy} onClick={() => edit(q)}>{['型号检索', '能力核验', '相似设备'][i]}</Button>)}
+            disabled={busy} onClick={() => edit(q)}>{label}</Button>)}
+        <Dropdown disabled={busy} trigger={['click']} menu={{
+          items: [{key: 'capability', label: capabilityExample.label}],
+          onClick: () => edit(capabilityExample.query),
+        }}>
+          <Button size="small" type="text" disabled={busy} aria-pressed={example === capabilityExample}>
+            {example === capabilityExample ? capabilityExample.label : '更多示例'} <DownOutlined aria-hidden="true" />
+          </Button>
+        </Dropdown>
         {example && <Button size="small" type="link" onClick={() => modal.info({
           title: example.query, width: 740, content: <ExampleGuide example={example} result={data} />,
         })}>解读示例</Button>}
