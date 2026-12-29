@@ -111,3 +111,17 @@
   .rag-grid[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rag-grid[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+.rag-controls .ant-segmented { background: #e4ebf3; }
+.rag-matrix-scroll { overflow-x: auto; margin-bottom: 12px; }
+.rag-matrix table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rag-matrix th, .rag-matrix td { text-align: center; padding: 4px 10px; border-bottom: 1px solid #e7edf3; }
+.rag-matrix th:first-child { width: 40%; min-width: 160px; text-align: left; overflow-wrap: anywhere; }
+.rag-matrix thead th { background: #f1f5fa; padding-block: 10px; white-space: nowrap; }
+.rag-matrix tbody th { font-weight: 500; }
+.rag-matrix tr:is(:hover,:focus-within) { background: #f2f9f8; }
+.rag-matrix td { min-width: 80px; color: #889aad; }
+.rag-matrix button { cursor: pointer; background: #edf3f8; color: #33516c; font-weight: 650; border: 0; border-radius: 6px; width: 100%; height: 26px; }
+.rag-matrix button[data-rank="1"] { background: #087e78; color: white; }
+.rag-matrix button[data-rank="2"] { background: #a6e1d8; color: #074d49; }
+.rag-matrix button[data-rank="3"] { background: #d9f2ed; color: #145d58; }
+.rag-matrix button:hover { outline: 2px solid #1a958a; }

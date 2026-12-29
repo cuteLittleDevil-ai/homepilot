@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, App, Checkbox, Modal, Progress, Switch, Button, Drawer, Input, Tabs, Select, Tag } from 'antd'
+import { Alert, App, Checkbox, Segmented, Modal, Progress, Switch, Button, Drawer, Input, Tabs, Select, Tag } from 'antd'
 import { SearchOutlined } from '@ant-design/icons'
 import { api, date, useData } from './api'
 import { routes, useRagTiming, type TimedResult } from './RagTiming'
@@ -252,12 +252,53 @@ function resultColumns(result: Result): Column[] {
   ]
 }
 
-function Results({result, visible, onTime}: {result: Result; visible: Method[]; onTime: (key: Method) => void}) {
-  const [selected, select] = useState<{method: Method; card: Card}>()
+type Selection = {method: Method; card: Card}
+
+function RankMatrix({columns, select}: {columns: Column[]; select: (value: Selection) => void}) {
+  type Product = {id: string; name: string; best: number; ranks: Map<Method, number>}
+  const products = new Map<string, Product>()
+  for (const {key, cards} of columns) {
+    cards.forEach(({id, name}, i) => {
+      const row = products.get(id) ?? {id, name, best: i + 1, ranks: new Map<Method, number>()}
+      row.best = Math.min(row.best, i + 1)
+      row.ranks.set(key, i + 1)
+      products.set(id, row)
+    })
+  }
+  const rows = [...products.values()].sort((a, b) => a.best - b.best || b.ranks.size - a.ranks.size)
+  return <section className="rag-panel rag-matrix">
+    {columns.map(column => column.info && <p key={column.key} className="rag-source">
+      {methods[column.key]} · {column.info}
+    </p>)}
+    <div className="rag-matrix-scroll">
+      <table aria-label="商品排名矩阵">
+        <thead><tr>
+          <th scope="col">商品 · {rows.length} 款</th>
+          {columns.map(({key}) => <th scope="col" key={key}>{methods[key]}</th>)}
+        </tr></thead>
+        <tbody>{rows.map(row => <tr key={row.id}>
+          <th scope="row">{row.name}</th>
+          {columns.map(({key, cards}) => {
+            const rank = row.ranks.get(key)
+            return <td key={key}>{rank
+              ? <button data-rank={rank} aria-label={row.name + ' · ' + methods[key] + ' 第 ' + rank + ' 名'}
+                  title={cards[rank - 1].metric + ' · 查看证据'}
+                  onClick={() => select({method: key, card: cards[rank - 1]})}>{rank}</button>
+              : <span aria-label="未出现在本次结果">--</span>}</td>
+          })}
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <small>按所选列中的最佳名次排列，同名次优先展示命中列数多的商品。点击名次查看证据，双短线表示本次结果中未出现。</small>
+  </section>
+}
+
+function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Result; visible: Method[]; onTime: (key: Method) => void}) {
+  const [selected, select] = useState<Selection>()
   const columns = resultColumns(result).filter(column => visible.includes(column.key))
   const [active, setActive] = useState<string>()
   return <>
-    <div className="rag-grid" data-columns={columns.length}>
+    {matrix ? <RankMatrix columns={columns} select={select} /> : <div className="rag-grid" data-columns={columns.length}>
       {columns.map(({key, caption, time, info, cards}) => <section key={key} className="rag-panel">
         <div className="rag-heading"><h3>{methods[key]}</h3><small>{caption}</small></div>
         <div className="rag-heading">
@@ -274,7 +315,7 @@ function Results({result, visible, onTime}: {result: Result; visible: Method[]; 
           <span>{card.metric}</span>
         </button>)}
       </section>)}
-    </div>
+    </div>}
     <Drawer title={selected && methods[selected.method] + ' · ' + selected.card.name} size={680}
       open={!!selected} onClose={() => select(undefined)}>
       {selected?.card.detail}
@@ -370,6 +411,7 @@ export function RagLab() {
   const timing = useRagTiming()
   const [query, setQuery] = useState(examples[0].query)
   const example = examples.find(item => item.query === query.trim())
+  const [matrix, setMatrix] = useState(false)
   const [visible, setVisible] = useState(methodKeys)
   const [topK, setTopK] = useState(5)
   const [data, setData] = useState<Result>()
@@ -528,6 +570,8 @@ export function RagLab() {
     }} />}
     {error && !manage && <Alert type="error" showIcon title={error} />}
     <div className="rag-meta rag-controls">
+      <Segmented options={['并排对比', '排名矩阵']} value={matrix ? '排名矩阵' : '并排对比'}
+        onChange={value => setMatrix(value === '排名矩阵')} />
       <div role="group" aria-label="显示检索列" className="rag-meta">
         {methodKeys.map(key => <Checkbox key={key} checked={visible.includes(key)}
           disabled={visible.length === 1 && visible.includes(key)}
@@ -539,7 +583,7 @@ export function RagLab() {
       {!index?.count && !data && <small>首次使用请先构建本地索引。</small>}
     </div>
     {searching && <Alert type="info" showIcon title="正在检索并核对证据…" />}
-    {data && <Results visible={visible} result={data} onTime={timing.showLatest} />}
+    {data && <Results matrix={matrix} visible={visible} result={data} onTime={timing.showLatest} />}
     <small>点击商品查看证据，排名不能证明兼容性。图谱支持精确型号、能力核验和关联扩展。在「原始证据」中展开能力查看各通道声明。向量与 BM25 各召回最多 50 个商品。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
   </div>
 }

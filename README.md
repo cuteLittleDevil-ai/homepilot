@@ -174,6 +174,8 @@ make run
 
 打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，首次打开「索引管理」并点击「仅构建本地索引」，再选择示例点击「开始对比」。Go 的 `POST /api/rag/index` 从 PostgreSQL 读取审核快照并调用 FastAPI 的 `POST /index`。`POST /api/rag/compare` 只向 `POST /search` 传问题与 Top K，返回前批量核对三栏命中商品的审核资格和证据摘要。证据过期返回 409，请等待自动同步或重新构建。内部服务仅绑定主机回环地址，POST 需要 `X-HomePilot: admin` 请求头。`GET /health` 检查进程就绪，`GET /status` 查看启动数据，`POST /embed` 编码文本。
 
+勾选要显示的检索列。并排对比时，悬停或用键盘聚焦商品，可高亮其他列中的同款。切换「排名矩阵」可按商品查看各路名次，点击数字查看原文与证据。切换视图和选列只改变展示，不重复查询。
+
 #### 可选的 LightRAG 建图
 
 在仓库根目录准备独立的 Python 3.11 环境，并将 DeepSeek 密钥保存在本地已忽略的 `.secrets/deepseek_api_key`。只需首次安装依赖。
