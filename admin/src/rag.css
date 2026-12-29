@@ -136,3 +136,13 @@
   .rag-folded aside small, .rag-folded footer { display: none; }
 }
 @media (max-width: 1020px) { .rag-layout .rag-fold { display: none; } }
+@media (max-width: 600px) {
+  .rag-layout nav { flex-wrap: wrap; gap: 4px; }
+  .rag-layout nav a { flex: 1 0 21%; }
+  .rag-lab > .rag-matrix { padding: 8px; }
+  .rag-matrix table { table-layout: fixed; font-size: 12px; }
+  .rag-matrix th, .rag-matrix td { min-width: 0; padding-inline: 2px; }
+  .rag-matrix th:first-child { min-width: 0; width: 34%; }
+  .rag-matrix thead th { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+  .rag-matrix button { height: 34px; }
+}
