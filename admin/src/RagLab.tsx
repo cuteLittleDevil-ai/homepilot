@@ -210,6 +210,7 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
 }
 
 const methods = {vector: 'Vector', hybrid: 'Hybrid', graph: 'KG-RAG', light: 'LightRAG'}
+const hybridCaption = '(Vector+BM25+RRF)'
 type Method = keyof typeof methods
 const methodKeys = Object.keys(methods) as Method[]
 type Card = {id: string; name: string; models: string; metric: string; detail: React.ReactNode}
@@ -240,7 +241,7 @@ function resultColumns(result: Result): Column[] {
   })
   return [
     {key: 'vector', caption: '纯向量', time: result.vectorMs + ' ms', cards: ranked(result.vector, false)},
-    {key: 'hybrid', caption: '混合检索', time: '增量 ' + result.extraMs + ' ms', cards: ranked(result.hybrid, true)},
+    {key: 'hybrid', caption: hybridCaption, time: '增量 ' + result.extraMs + ' ms', cards: ranked(result.hybrid, true)},
     {
       key: 'graph', caption: graphTrace?.route ? routes[graphTrace.route] : '结构化图谱',
       time: graphTrace?.status === 'skipped' ? '跳过查询' : (timing.graphMs ?? 0).toFixed(1) + ' ms',
@@ -323,7 +324,10 @@ function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Re
   return <>
     {matrix ? <RankMatrix columns={columns} select={select} /> : <div className="rag-grid" data-columns={columns.length}>
       {columns.map(({key, caption, time, info, cards}) => <section key={key} className="rag-panel">
-        <div className="rag-heading"><h3>{methods[key]}</h3><small>{caption}</small></div>
+        <div className="rag-heading">
+          <h3>{methods[key]}{key === 'hybrid' && <> <small>{caption}</small></>}</h3>
+          {key !== 'hybrid' && <small>{caption}</small>}
+        </div>
         <div className="rag-heading">
           <small>{cards.length} 款</small>
           <Button type="link" size="small" onClick={() => onTime(key)}>{time} ›</Button>
@@ -340,7 +344,9 @@ function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Re
         </button>)}
       </section>)}
     </div>}
-    <Drawer title={selected && methods[selected.method] + ' · ' + selected.card.name} size={680}
+    <Drawer title={selected && <>
+      {methods[selected.method]}{selected.method === 'hybrid' && ' ' + hybridCaption} · {selected.card.name}
+    </>} size={680}
       open={!!selected} onClose={() => select(undefined)}>
       {selected?.card.detail}
     </Drawer>
@@ -437,7 +443,7 @@ export function RagLab() {
   const example = [...examples, capabilityExample].find(item => item.query === query.trim())
   const [matrix, setMatrix] = useState(false)
   const [visible, setVisible] = useState(methodKeys)
-  const [topK, setTopK] = useState(5)
+  const [topK, setTopK] = useState(10)
   const [data, setData] = useState<Result>()
   const [revision, setRevision] = useState(0)
   const status = useData<IndexState>('rag/index', revision)
