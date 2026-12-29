@@ -1,3 +1,4 @@
+import { defaultDevice, defaultEntity } from './graphDefault'
 import { useMemo, useState } from 'react'
 import { Alert, Button, Drawer, Empty, Pagination, Select, Spin, Tag } from 'antd'
 import { useData } from './api'
@@ -50,7 +51,7 @@ function Neighborhood({ center, graph, expand }: { center: Entity; graph: View; 
       {links.length > 0 && <small>点击节点查看关系，选择「展开关系」继续探索</small>}
     </div>
     <div className="explore light-explore">
-      {edge ? <Diagram center={center.id} directed={false} active={active} select={select}
+      {edge ? <Diagram center={center.id === defaultEntity ? defaultDevice.name : center.id} directed={false} active={active} select={select}
         list={visible.map(e => ({ title: e.neighbor, caption: e.kind?.replaceAll(',', '、') || '相关', color: '#6954bd' }))} />
         : <Empty description="该实体暂无关联节点" />}
       <div className="inspector" key={page + '-' + active}>
@@ -78,9 +79,13 @@ function Neighborhood({ center, graph, expand }: { center: Entity; graph: View; 
 
 function Explorer({ graph, snapshot }: { graph: View; snapshot: string }) {
   const [path, setPath] = useState<string[]>([])
-  const options = useMemo(() => graph.nodes.map(n => ({ label: n.id, value: n.id })), [graph])
-  const id = path.at(-1) ?? '小米门窗传感器2'
-  const center = graph.nodes.find(n => n.id === id) ?? graph.nodes[0]
+  const options = useMemo(() => graph.nodes.map(n => ({
+    label: n.id === defaultEntity ? defaultDevice.name + ' · ' + defaultDevice.model + ' · ' + defaultDevice.sku : n.id,
+    value: n.id,
+  })), [graph])
+  const center = graph.nodes.find(n => n.id === (path.at(-1) ?? defaultEntity))
+    ?? graph.nodes.find(n => n.id === defaultDevice.model)
+    ?? graph.nodes[0]
   return <>
     <div className="toolbar">
       <Tag color="purple">本地快照 · {snapshot.slice(0, 10)}</Tag>
@@ -90,7 +95,7 @@ function Explorer({ graph, snapshot }: { graph: View; snapshot: string }) {
     <div className="toolbar">
       <label htmlFor="entity-search">中心实体</label>
       <Select id="entity-search" style={{ flex: 1 }} value={center.id} options={options}
-        showSearch={{ filterOption: (q, option) => normalize(option?.label ?? '').includes(normalize(q)) }}
+        showSearch={{ filterOption: (q, option) => normalize(option?.label ?? '').includes(normalize(q)) || normalize(option?.value ?? '').includes(normalize(q)) }}
         notFoundContent="未找到匹配的实体" onChange={value => setPath([value])} />
       {path.length > 1 && <Button onClick={() => setPath(path.slice(0, -1))}>返回上一级</Button>}
     </div>

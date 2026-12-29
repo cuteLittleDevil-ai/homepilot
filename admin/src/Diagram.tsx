@@ -84,6 +84,9 @@ export function Diagram({
       padding: 14,
       behaviors: ['drag-canvas', 'zoom-canvas'],
     })
+    graph.on('aftersizechange', () => {
+      if (graph.rendered && !graph.destroyed) void graph.fitView()
+    })
     graph.on('node:click', (ev) => {
       const i = Number((ev as IElementEvent).target.id)
       if (Number.isInteger(i)) select(i)

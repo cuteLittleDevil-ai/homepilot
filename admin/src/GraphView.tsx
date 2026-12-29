@@ -1,3 +1,4 @@
+import { defaultDevice } from './graphDefault'
 import { Activity, useState } from 'react'
 import { Alert, Empty, Pagination, Segmented, Select, Spin, Tag } from 'antd'
 import { Diagram } from './Diagram'
@@ -125,7 +126,7 @@ function ModelPicker({ version, relations }: { version: number; relations: boole
   const path = 'graph?version=' + version
   const { data: models, error } = useData<Model[]>(path)
   const [chosen, choose] = useState('')
-  const id = chosen || models?.[0]?.id
+  const id = chosen || models?.find(m => m.model === defaultDevice.model)?.id || models?.[0]?.id
   const result = useData<Result>(!relations && id ? path + '&id=' + encodeURIComponent(id) : '')
   if (error) return <Alert type="error" title={error} />
   if (!models) return <Spin />
@@ -142,7 +143,7 @@ function ModelPicker({ version, relations }: { version: number; relations: boole
           options={models.map((m) => ({
             value: m.id,
             label:
-              (m.name ? m.name + '  ·  ' : '') +
+              (m.name ? m.name + '  ·  ' : m.model === defaultDevice.model ? defaultDevice.name + ' · ' : '') +
               m.model +
               (m.sku ? '  ·  ' + m.sku : m.version ? '  ·  V' + m.version : ''),
           }))}
@@ -198,7 +199,7 @@ export default function GraphView() {
   return <>
     <div className="toolbar">
       <Segmented aria-label="图谱视图" options={['KG-RAG', 'LightRAG', '并排对比']} value={view} onChange={setView} />
-      {view === '并排对比' && <small>两侧独立选取中心节点，名称相同不代表已关联</small>}
+      {view === '并排对比' && <small>两侧可独立切换中心设备</small>}
     </div>
     <div className={view === '并排对比' ? 'graph-pair' : undefined}>
       <Activity mode={view === 'LightRAG' ? 'hidden' : 'visible'}><KnowledgeGraph /></Activity>

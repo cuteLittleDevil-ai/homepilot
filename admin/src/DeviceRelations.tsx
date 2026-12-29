@@ -1,3 +1,4 @@
+import { defaultDevice } from './graphDefault'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Empty, Segmented, Select, Spin } from 'antd'
 import { api } from './api'
@@ -39,6 +40,7 @@ function links(center: Device, devices: Device[]) {
 }
 
 function label(d: Model) {
+  if (!d.name && d.model === defaultDevice.model) return defaultDevice.name
   return d.name || categories[d.model.split('.')[1]] || '设备'
 }
 
@@ -153,7 +155,7 @@ export function DeviceRelations({ models, path }: { models: Model[]; path: strin
         rows.push(...await Promise.all(unique.slice(i, i + 4).map(m => readDevice(path, m))))
       }
       if (!cancelled) {
-        const example = rows.find(d => d.model === 'xiaomi.switch.pro3')
+        const example = rows.find(d => d.model === defaultDevice.model)
         const first = example && links(example, rows).length ? example : rows.find(d => links(d, rows).length)
         choose(first?.id ?? rows[0]?.id)
         setDevices(rows)
