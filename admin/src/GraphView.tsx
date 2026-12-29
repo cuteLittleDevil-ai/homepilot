@@ -122,7 +122,7 @@ function Explore({ data }: { data: Result }) {
   )
 }
 
-function ModelPicker({ version, relations }: { version: number; relations: boolean }) {
+function ModelPicker({ version, relations, compact = false }: { version: number; relations: boolean; compact?: boolean }) {
   const path = 'graph?version=' + version
   const { data: models, error } = useData<Model[]>(path)
   const [chosen, choose] = useState('')
@@ -131,7 +131,7 @@ function ModelPicker({ version, relations }: { version: number; relations: boole
   if (error) return <Alert type="error" title={error} />
   if (!models) return <Spin />
   if (!models.length) return <Empty description="暂无具备能力详情的规格" />
-  if (relations) return <DeviceRelations models={models} path={path} />
+  if (relations) return <DeviceRelations models={models} path={path} compact={compact} />
   return (
     <>
       <div className="toolbar">
@@ -160,7 +160,7 @@ function ModelPicker({ version, relations }: { version: number; relations: boole
   )
 }
 
-function KnowledgeGraph() {
+function KnowledgeGraph({ compact = false }: { compact?: boolean } = {}) {
   const { data, error } = useData<Release[]>('releases')
   const [mode, setMode] = useState('设备关系')
   const [choice, change] = useState<number>()
@@ -172,7 +172,7 @@ function KnowledgeGraph() {
     <section className="panel">
       <h3>KG-RAG · 设备与能力</h3>
       <div className="toolbar">
-        <Segmented options={['设备关系', '单设备能力']} value={mode} onChange={setMode} />
+        {!compact && <Segmented options={['设备关系', '单设备能力']} value={mode} onChange={setMode} />}
         <Select
           style={{ width: 230 }}
           value={version}
@@ -189,7 +189,7 @@ function KnowledgeGraph() {
           {version ? '已发布声明' : '采集声明仅供参考'} · 共享能力不代表兼容或联动
         </small>
       </div>
-      <ModelPicker key={version} version={version} relations={mode === '设备关系'} />
+      <ModelPicker key={version} version={version} relations={compact || mode === '设备关系'} compact={compact} />
     </section>
   )
 }
@@ -202,7 +202,7 @@ export default function GraphView() {
       {view === '并排对比' && <small>两侧可独立切换中心设备</small>}
     </div>
     <div className={view === '并排对比' ? 'graph-pair' : undefined}>
-      <Activity mode={view === 'LightRAG' ? 'hidden' : 'visible'}><KnowledgeGraph /></Activity>
+      <Activity mode={view === 'LightRAG' ? 'hidden' : 'visible'}><KnowledgeGraph compact={view === '并排对比'} /></Activity>
       <Activity mode={view === 'KG-RAG' ? 'hidden' : 'visible'}><LightGraph /></Activity>
     </div>
   </>

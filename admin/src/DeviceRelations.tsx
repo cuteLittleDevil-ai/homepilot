@@ -1,6 +1,6 @@
 import { defaultDevice } from './graphDefault'
 import { useEffect, useState } from 'react'
-import { Alert, Button, Empty, Segmented, Select, Spin } from 'antd'
+import { Alert, Button, Empty, Pagination, Segmented, Select, Spin } from 'antd'
 import { api } from './api'
 import type { Model, Result } from './GraphView'
 import './relations.css'
@@ -46,32 +46,37 @@ function label(d: Model) {
 
 type Step = { device: Device; codes: string[]; parent?: Step; row: number }
 
-function layers(center: Device, devices: Device[], depth: number) {
+function layers(center: Device, devices: Device[], depth: number, page = 1) {
   const levels: Step[][] = [[{ device: center, codes: [], row: 0 }]]
+  const firstPage = links(center, devices).slice((page - 1) * 6, page * 6)
+  const allowed = new Set(firstPage.map(row => row.device.id))
   const seen = new Set([center.id])
   for (let i = 1; i <= depth; i++) {
     // Finish the whole frontier before picking one predecessor per shortest path.
     const next = new Map<string, Step>()
+    const branchLimit = i === 1 ? 6 : 4
     for (const parent of levels[i - 1]) {
       for (const { device, codes } of links(parent.device, devices)) {
+        if (i === 1 && !allowed.has(device.id)) continue
         if (seen.has(device.id) || (next.get(device.id)?.codes.length ?? 0) >= codes.length) continue
         next.set(device.id, { device, codes, parent, row: 0 })
       }
     }
     if (!next.size) break
-    const level = [...next.values()].sort((a, b) =>
+    const sorted = [...next.values()].sort((a, b) =>
       a.parent!.row - b.parent!.row || b.codes.length - a.codes.length)
+    const level = sorted.slice(0, branchLimit)
     level.forEach((step, row) => { step.row = row; seen.add(step.device.id) })
     levels.push(level)
   }
   return levels
 }
 
-function Neighborhood({ center, devices, choose, depth }: {
-  center: Device; devices: Device[]; choose: (id: string) => void; depth: number
+function Neighborhood({ center, devices, choose, depth, page = 1 }: {
+  center: Device; devices: Device[]; choose: (id: string) => void; depth: number; page?: number
 }) {
   const [selected, select] = useState('')
-  const levels = layers(center, devices, depth)
+  const levels = layers(center, devices, depth, page)
   const steps = levels.flat()
   if (steps.length === 1) return <Empty description="此型号与当前版本的其他型号没有共同能力声明，请切换中心设备。" />
   const active = steps.find(s => s.device.id === selected) ?? levels.at(-1)![0]
@@ -135,10 +140,11 @@ function Neighborhood({ center, devices, choose, depth }: {
   </>
 }
 
-export function DeviceRelations({ models, path }: { models: Model[]; path: string }) {
+export function DeviceRelations({ models, path, compact = false }: { models: Model[]; path: string; compact?: boolean }) {
   const [devices, setDevices] = useState<Device[]>()
   const [error, setError] = useState('')
   const [depth, setDepth] = useState(2)
+  const [compactPage, setCompactPage] = useState(1)
   const [chosen, choose] = useState('')
   useEffect(() => {
     let cancelled = false
@@ -168,15 +174,23 @@ export function DeviceRelations({ models, path }: { models: Model[]; path: strin
   if (!devices) return <Spin />
   const center = devices.find(d => d.id === chosen)!
   return <>
-    <div className="toolbar">
+    {!compact && <div className="toolbar">
       <label htmlFor="center-device">中心设备</label>
       <Select id="center-device" style={{width:340,maxWidth:'100%'}} showSearch={{optionFilterProp:'label'}}
-        value={chosen} onChange={choose} options={devices.map(d => ({value:d.id,
+        value={chosen} onChange={value => {choose(value);setCompactPage(1)}} options={devices.map(d => ({value:d.id,
           label: label(d) + ' · ' + d.model + (d.version ? ' · V' + d.version : '')}))} />
       <Segmented aria-label="关系深度" value={depth} onChange={setDepth}
         options={[1, 2, 3].map(value => ({value, label: value + ' 跳'}))} />
       <small>{devices.length} 个型号 · 同型号取首份规格，排除设备基础信息</small>
-    </div>
-    <Neighborhood key={chosen + ':' + depth} depth={depth} center={center} devices={devices} choose={choose} />
+    </div>}
+    {compact && <div className="compact-relations">
+      <span>{links(center, devices).length} 个直接关联型号</span>
+      <Segmented aria-label="对比关系深度" value={depth} onChange={setDepth}
+        options={[1, 2].map(value => ({value, label: value + ' 跳'}))} />
+      <Pagination size="small" current={compactPage} pageSize={1} total={Math.ceil(links(center, devices).length / 6)}
+        showSizeChanger={false} onChange={setCompactPage} />
+    </div>}
+    <Neighborhood key={chosen + ':' + depth + ':' + compactPage} depth={depth} center={center}
+      devices={devices} choose={choose} page={compact ? compactPage : undefined} />
   </>
 }
