@@ -371,6 +371,7 @@ export function RagLab() {
   const building = !!buildMode
   const [notice, setNotice] = useState('')
   const {modal} = App.useApp()
+  const [manage, setManage] = useState(false)
   const [light, setLight] = useState(false)
   const [picking, setPicking] = useState(false)
   const [job, setJob] = useState<LightJob>()
@@ -457,50 +458,69 @@ export function RagLab() {
         <Button type="primary" size="large" icon={<SearchOutlined />} loading={searching}
           disabled={building || !query.trim()} onClick={run}>开始对比</Button>
       </div>
-      <div className="rag-examples"><small>示例</small>{examples.map(({query: q}) =>
-        <Button key={q} size="small" type="text" aria-pressed={example?.query === q} disabled={busy} onClick={() => edit(q)}>{q}</Button>)}{timing.panel}</div>
-      {example && <ExampleGuide example={example} result={data} />}
-      <div className="rag-index rag-meta">
-        <b>检索索引</b>
-        {status.error ? <Tag color="error">{status.error}</Tag> : !status.data ? '读取中…' : <>
-          {index?.count ? <span title={index.snapshot}>快照 {index.snapshot.slice(0, 10)} · {index.count} 个商品 · {index.chunks} 条文本 · {index.vectors} 个向量</span> : <Tag color="orange">暂无可检索商品</Tag>}
-          {status.data.busy && <Tag>服务忙</Tag>}
-          {queue ? <>
-            <Tag color={queue.retrying ? 'orange' : 'cyan'}>自动同步 · 待处理 {queue.pending} · 重试中 {queue.retrying}</Tag>
-            {queue.last && <small>最近同步 {date(queue.last.at)} · {queue.last.ms} ms</small>}
-          </> : <Tag>手动同步</Tag>}
-        </>}
-        <Button size="small" disabled={busy} onClick={() => setRevision(v => v + 1)}>刷新状态</Button>
-        <Button size="small" loading={buildMode === 'local'} disabled={busy} onClick={() => void build(false)}>仅构建本地索引</Button>
+      <div className="rag-examples">
+        <small>示例</small>
+        {examples.map(({query: q}, i) =>
+          <Button key={q} size="small" type="text" title={q} aria-pressed={example?.query === q}
+            disabled={busy} onClick={() => edit(q)}>{['型号检索', '能力核验', '相似设备'][i]}</Button>)}
+        {example && <Button size="small" type="link" onClick={() => modal.info({
+          title: example.query, width: 740, content: <ExampleGuide example={example} result={data} />,
+        })}>解读示例</Button>}
+        <div className="rag-tools">{timing.panel}
+          <Button size="small" onClick={() => setManage(true)}>索引管理</Button>
+        </div>
       </div>
-      <div className="rag-index rag-meta">
-        <b>LightRAG 语义图谱</b>
-        <Switch aria-label="DeepSeek 抽取" checked={light} onChange={setLight} disabled={busy || job?.running} />
-        <span>DeepSeek 抽取</span>
-        <Button type="primary" size="small" disabled={busy || !light || job?.running}
-          onClick={() => setPicking(true)}>选 10 款试跑</Button>
-        <Button size="small" loading={buildMode === 'light'}
-          disabled={busy || !light || job?.running} onClick={confirmBuild}>全量构建 LightRAG</Button>
-        <span>{job?.running ? '正在建图' : light ? '试跑和全量建图均按用量计费。' : '打开开关后可手动建图，按用量计费。'}「开始对比」仅在本地查询。</span>
-      </div>
+      {(job?.running || building || job?.error || status.error || progressError) &&
+        <Button type="link" size="small" danger={!!(job?.error || status.error || progressError)}
+          onClick={() => setManage(true)}>
+          {building ? '正在构建本地索引' : job?.running ? `LightRAG 建图中 · ${job.done} / ${job.total} 款` : '查看索引异常'}
+        </Button>}
     </div>
+    <Drawer title="索引管理" size={760} open={manage} onClose={() => setManage(false)}>
+      <div className="rag-management">
+        <div className="rag-index rag-meta">
+          <b>检索索引</b>
+          {status.error ? <Tag color="error">{status.error}</Tag> : !status.data ? '读取中…' : <>
+            {index?.count ? <span title={index.snapshot}>快照 {index.snapshot.slice(0, 10)} · {index.count} 个商品 · {index.chunks} 条文本 · {index.vectors} 个向量</span> : <Tag color="orange">暂无可检索商品</Tag>}
+            {status.data.busy && <Tag>服务忙</Tag>}
+            {queue ? <>
+              <Tag color={queue.retrying ? 'orange' : 'cyan'}>自动同步 · 待处理 {queue.pending} · 重试中 {queue.retrying}</Tag>
+              {queue.last && <small>最近同步 {date(queue.last.at)} · {queue.last.ms} ms</small>}
+            </> : <Tag>手动同步</Tag>}
+          </>}
+          <Button size="small" disabled={busy} onClick={() => setRevision(v => v + 1)}>刷新状态</Button>
+          <Button size="small" loading={buildMode === 'local'} disabled={busy} onClick={() => void build(false)}>仅构建本地索引</Button>
+        </div>
+        <div className="rag-index rag-meta">
+          <b>LightRAG 语义图谱</b>
+          <Switch aria-label="DeepSeek 抽取" checked={light} onChange={setLight} disabled={busy || job?.running} />
+          <span>DeepSeek 抽取</span>
+          <Button type="primary" size="small" disabled={busy || !light || job?.running}
+            onClick={() => setPicking(true)}>选 10 款试跑</Button>
+          <Button size="small" loading={buildMode === 'light'}
+            disabled={busy || !light || job?.running} onClick={confirmBuild}>全量构建 LightRAG</Button>
+          <span>{job?.running ? '正在建图' : light ? '试跑和全量建图均按用量计费。' : '打开开关后可手动建图，按用量计费。'}「开始对比」仅在本地查询。</span>
+        </div>
+        {buildMode === 'light' && <Alert type="info" showIcon title="正在构建本地索引，完成后启动 LightRAG 建图…" />}
+        {!building && job?.total ? <LightProgress job={job} /> : null}
+        {progressError && <Alert type="warning" showIcon title="暂时无法读取 LightRAG 进度，正在重试。请勿重复发起抽取。" />}
+        {notice && <Alert type="success" showIcon title={notice} />}
+        {error && <Alert type="error" showIcon title={error} />}
+      </div>
+    </Drawer>
     {picking && <TrialPicker close={() => setPicking(false)} started={current => {
       setPicking(false)
       setJob(current)
       setError('')
       setNotice('')
     }} />}
-    {buildMode === 'light' && <Alert type="info" showIcon title="正在构建本地索引，完成后启动 LightRAG 建图…" />}
-    {!building && job?.total ? <LightProgress job={job} /> : null}
-    {progressError && <Alert type="warning" showIcon title="暂时无法读取 LightRAG 进度，正在重试。请勿重复发起抽取。" />}
-    {notice && <Alert type="success" showIcon title={notice} />}
-    {error && <Alert type="error" showIcon title={error} />}
+    {error && !manage && <Alert type="error" showIcon title={error} />}
     <div className="rag-meta">
       <Tag color="cyan">采集实验预览</Tag>
       {data && <span title={data.snapshot}>结果快照 {data.snapshot.slice(0, 10)} · {data.model}</span>}
       <small>{!index?.count && "首次使用请先构建本地索引。"}排名不能证明兼容性或自动化支持。</small>
     </div>
-    {busy && buildMode !== 'light' && <Alert type="info" showIcon title={building ? "正在构建向量与 BM25 索引…" : "正在检索并核对证据…"} />}
+    {searching && <Alert type="info" showIcon title="正在检索并核对证据…" />}
     {data && <div className="rag-grid">
       <GraphRanking result={data} onTime={() => timing.showLatest('graph')} />
       <LightRanking result={data} onTime={() => timing.showLatest('light')} />

@@ -172,7 +172,7 @@ make run
 
 检测到模型权重时，`make run` 自动构建并等待 `rag` 和 Qdrant 就绪，再启动 Go 管理后台。没有权重时仍可启动采集和审核页面。单独启动或更新检索服务可运行 `docker compose up -d --build --wait rag`。更换模型文件后执行 `docker compose restart rag` 重新加载。退出 Go 后容器保持运行，可用 `docker compose stop rag` 释放模型内存。
 
-打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，首次点击「仅构建本地索引」，再选择示例点击「开始对比」。Go 的 `POST /api/rag/index` 从 PostgreSQL 读取审核快照并调用 FastAPI 的 `POST /index`。`POST /api/rag/compare` 只向 `POST /search` 传问题与 Top K，返回前批量核对三栏命中商品的审核资格和证据摘要。证据过期返回 409，请等待自动同步或重新构建。内部服务仅绑定主机回环地址，POST 需要 `X-HomePilot: admin` 请求头。`GET /health` 检查进程就绪，`GET /status` 查看启动数据，`POST /embed` 编码文本。
+打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，首次打开「索引管理」并点击「仅构建本地索引」，再选择示例点击「开始对比」。Go 的 `POST /api/rag/index` 从 PostgreSQL 读取审核快照并调用 FastAPI 的 `POST /index`。`POST /api/rag/compare` 只向 `POST /search` 传问题与 Top K，返回前批量核对三栏命中商品的审核资格和证据摘要。证据过期返回 409，请等待自动同步或重新构建。内部服务仅绑定主机回环地址，POST 需要 `X-HomePilot: admin` 请求头。`GET /health` 检查进程就绪，`GET /status` 查看启动数据，`POST /embed` 编码文本。
 
 #### 可选的 LightRAG 建图
 
@@ -184,7 +184,7 @@ uv pip install --python .rag/venv/bin/python -r rag/requirements-light.txt
 PYTHONPATH=rag .rag/venv/bin/python -B -m unittest discover -s rag/light_tests
 ```
 
-打开默认关闭的「DeepSeek 抽取」，可先点击「选 10 款试跑」。默认预选前 10 款，可按名称或型号替换。确认后仅处理选中的 10 款，逐款展示分片数、抽取和合并请求次数、总请求数与耗时。合并计入触发它的商品，请求数按发起次数统计。试跑结果单独保存在 `.rag/light-trials/<snapshot>/`，同组选品和版本可复用缓存，不更新全量索引，也不参与「开始对比」。
+在「索引管理」中打开默认关闭的「DeepSeek 抽取」，可先点击「选 10 款试跑」。默认预选前 10 款，可按名称或型号替换。确认后仅处理选中的 10 款，逐款展示分片数、抽取和合并请求次数、总请求数与耗时。合并计入触发它的商品，请求数按发起次数统计。试跑结果单独保存在 `.rag/light-trials/<snapshot>/`，同组选品和版本可复用缓存，不更新全量索引，也不参与「开始对比」。
 
 需要处理全部商品时，点击「全量构建 LightRAG」并确认费用。本地索引构建成功后，独立进程按本次全量商品快照逐款处理，将名称、型号、规格、商城描述与 OCR 片段交给 `deepseek-flash` 抽取和合并，向量由本地 BGE 生成。候选图保存在 `.rag/light/<snapshot>/`，不写入业务图谱。相同快照重跑复用已完成商品，快照变化会重新全量处理并产生费用。
 

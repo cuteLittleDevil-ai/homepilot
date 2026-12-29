@@ -22,7 +22,7 @@
 }
 .rag-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .rag-heading h3 { margin: 0; }
-.rag-examples > .ant-btn:last-of-type { margin-left: auto; color: #09776d; }
+.rag-tools { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .rag-trace { color: #20384f; font-variant-numeric: tabular-nums; }
 .rag-trace-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 38px; padding: 14px 18px; margin: 16px 0 10px; background: #f2f7fb; border-radius: 10px; font-weight: 600; }
 .rag-total { font-size: 24px; line-height: 1.25; }
@@ -86,3 +86,7 @@
 .rag-trial th { background: #f2f7fb; color: #465c76; }
 .rag-trial :is(th,td):first-child { text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .rag-trial b { color: #09776d; }
+.rag-management { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.rag-management .rag-index { margin-top: 0; }
+.rag-management .rag-index:first-child { border: 0; padding: 0; }
+.rag-management .rag-index b { width: 100%; font-size: 15px; color: #172b44; }
