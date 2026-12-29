@@ -88,10 +88,24 @@ func ParseSpec(raw []byte, urn string) ([]Edge, error) {
 	if spec.Type != urn || len(spec.Services) == 0 {
 		return nil, fmt.Errorf("missing services or mismatched spec %q", spec.Type)
 	}
+	// Some released devices declare extensions in their own vendor namespace,
+	// for example chuangmi-086ac1 uses urn:chuangmi-spec:service:...
+	parts := strings.Split(urn, ":")
+	vendor := ""
+	if len(parts) > 5 {
+		vendor, _, _ = strings.Cut(parts[5], "-")
+	}
+	validMember := func(value, kind string) bool {
+		if ValidType(value, kind) {
+			return true
+		}
+		suffix, ok := strings.CutPrefix(value, "urn:"+vendor+"-spec:")
+		return vendor != "" && ok && ValidType("urn:miot-spec-v2:"+suffix, kind)
+	}
 	var edges []Edge
 	services := map[int]bool{}
 	for _, s := range spec.Services {
-		if s.IID <= 0 || services[s.IID] || !ValidType(s.Type, "service") {
+		if s.IID <= 0 || services[s.IID] || !validMember(s.Type, "service") {
 			return nil, fmt.Errorf("invalid or repeated service %d", s.IID)
 		}
 		services[s.IID] = true
@@ -101,7 +115,7 @@ func ParseSpec(raw []byte, urn string) ([]Edge, error) {
 		}{{"property", s.Properties}, {"event", s.Events}, {"action", s.Actions}} {
 			seen := map[int]bool{}
 			for _, m := range group.items {
-				if m.IID <= 0 || seen[m.IID] || !ValidType(m.Type, group.kind) {
+				if m.IID <= 0 || seen[m.IID] || !validMember(m.Type, group.kind) {
 					return nil, fmt.Errorf("invalid or repeated %s %d/%d", group.kind, s.IID, m.IID)
 				}
 				seen[m.IID] = true

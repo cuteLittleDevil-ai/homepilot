@@ -197,7 +197,7 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
     <div className="rag-source">{row.model}
       {row.url?.startsWith('https://') && <a href={row.url} target="_blank" rel="noreferrer">商品来源 ↗</a>}
     </div>
-    {!codes.length && !requested.length && <p>该型号暂无已审核的能力声明。</p>}
+    {!codes.length && !requested.length && <p>该型号暂无可用的能力声明。</p>}
     {preview.map(code => <div className="rag-match" key={code}>
       <span>{capabilityName(code)}</span>
       {matched.has(code) ? <span>✓ 有规格证据</span> : <span className="rag-unknown">? 未查到声明，支持情况未知</span>}
@@ -248,7 +248,7 @@ function resultColumns(result: Result): Column[] {
       info: graph ? graph.message : '请重启管理后台以启用 KG-RAG。',
       cards: kg.map(row => ({
         id: row.id, name: row.name, models: models(row),
-        metric: row.edges.length + ' 条声明 · ' + (row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'),
+        metric: ({auto: '自动关联 · ', manual: '手动关联 · '}[result.sources?.[row.id]?.association?.mode ?? ''] ?? '') + row.edges.length + ' 条声明 · ' + (row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'),
         detail: <>
           <p className="rag-source">{graph.model} {result.capabilities.map(capabilityName).join('、')} · 能力声明仅证明接口存在，设备兼容性未知。</p>
           <DeclarationList row={row} result={result} />

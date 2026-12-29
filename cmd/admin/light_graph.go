@@ -1,12 +1,15 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -30,6 +33,7 @@ type lightRecord struct {
 	Kind        string   `json:"kind,omitempty"`
 	Description string   `json:"description"`
 	Chunks      []string `json:"chunks"`
+	Weight      float64  `json:"-"`
 }
 type lightSource struct {
 	Name string `json:"name"`
@@ -37,6 +41,7 @@ type lightSource struct {
 	Text string `json:"text"`
 }
 type lightView struct {
+	digest  [32]byte
 	Nodes   []lightRecord          `json:"nodes"`
 	Edges   []lightRecord          `json:"edges"`
 	Sources map[string]lightSource `json:"sources"`
@@ -56,6 +61,7 @@ func readLightView(dir string, products []ragProduct) (lightView, error) {
 	if err != nil {
 		return view, err
 	}
+	view.digest = sha256.Sum256(raw)
 	if err = xml.Unmarshal(raw, &doc); err != nil {
 		return view, err
 	}
@@ -86,6 +92,12 @@ func readLightView(dir string, products []ragProduct) (lightView, error) {
 			switch keys[v.Key] {
 			case "entity_type", "keywords":
 				item.Kind = strings.ReplaceAll(v.Text, "<SEP>", "、")
+			case "weight":
+				weight, err := strconv.ParseFloat(v.Text, 64)
+				if err != nil || math.IsInf(weight, 0) || math.IsNaN(weight) {
+					return item, errors.New("invalid graph weight")
+				}
+				item.Weight = weight
 			case "description":
 				item.Description = strings.ReplaceAll(v.Text, "<SEP>", "\n")
 			case "source_id":

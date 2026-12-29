@@ -103,6 +103,14 @@ func TestRAGOutbox(t *testing.T) {
 	if err = tx.QueryRow(ctx, "select count(*) from catalog.rag_outbox where processed_at is null").Scan(&pending); err != nil || pending != 0 {
 		t.Fatal("need idle outbox", err)
 	}
+	const baseline = "rag-test-baseline"
+	if _, err := tx.Exec(ctx, `insert into catalog.collection_items(batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,content_hash)
+ values($1,'sample','shop_product','{"Confirmed":true,"Name":"传感器"}','','now','approved','baseline')`, baseline); err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := tx.Exec(ctx, finishRAG, []string{baseline}, []int64{1}, 200, 10); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("baseline acknowledgement", err)
+	}
 	const batch = "rag-test-transaction-only"
 	_, err = tx.Exec(ctx, `insert into catalog.collection_items(batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,content_hash)
  values($1,'sample','shop_product','{"Confirmed":true,"Name":"开关"}','','now','approved','fixture')`, batch)
@@ -110,6 +118,19 @@ func TestRAGOutbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
+	builds := 0
+	snapshot := strings.Repeat("a", 64)
+	var all, hashes json.RawMessage
+	build := func(_ context.Context, version int64, key string, products, versions json.RawMessage) error {
+		builds++
+		if version >= 0 || key != snapshot || string(products) != string(all) || string(versions) != string(hashes) {
+			t.Fatal("wrong graph snapshot")
+		}
+		if builds == 1 {
+			return io.ErrUnexpectedEOF
+		}
+		return nil
+	}
 	client := &http.Client{Transport: ragTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		var req struct {
@@ -129,11 +150,16 @@ func TestRAGOutbox(t *testing.T) {
 		if len(req.Products) != 0 || len(req.Versions) != 0 {
 			t.Fatal(req)
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"startup":{},"stages":[]}`))}, nil
+		all, hashes, err = readDataset(ctx, tx, nil)
+		if err != nil || string(hashes) == "{}" {
+			t.Fatal("need baseline products", err)
+		}
+		body := `{"startup":{},"stages":[],"snapshot":"` + snapshot + `","versions":` + string(hashes) + `}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	run := func() {
 		t.Helper()
-		if err := processRAG(ctx, tx, client); err != nil {
+		if err := processRAG(ctx, tx, client, build); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -150,8 +176,16 @@ func TestRAGOutbox(t *testing.T) {
 	}
 	run()
 	run()
-	if calls != 2 {
-		t.Fatal("expected exactly one revocation", calls)
+	if calls != 2 || builds != 1 {
+		t.Fatal("graph retry did not back off", calls, builds)
+	}
+	if tag, err := tx.Exec(ctx, "update catalog.rag_outbox set retry_at=now() where batch_id=$1 and processed_at is null and last_status=503", batch); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("failed graph was acknowledged", err)
+	}
+	run()
+	run()
+	if calls != 3 || builds != 2 {
+		t.Fatal("graph retry not acknowledged", calls, builds)
 	}
 }
 
@@ -205,4 +239,79 @@ func TestRAGGraphSourceVersion(t *testing.T) {
 	if addGraphVersion(expected, map[string]any{"id": "source", "digest": "changed"}) || addGraphVersion(expected, nil) {
 		t.Fatal("accepted conflicting or missing evidence")
 	}
+}
+
+func TestSyncPreviewGuard(t *testing.T) {
+	snapshot := `"` + strings.Repeat("b", 64) + `"`
+	for _, tc := range []struct {
+		key, indexed, current string
+		want                  int
+	}{
+		{snapshot, "{}", "{}", 200},
+		{snapshot, `{"a":"old"}`, `{"a":"new"}`, 409},
+		{snapshot, "null", "{}", 502},
+		{`"invalid"`, "{}", "{}", 502},
+	} {
+		result := map[string]json.RawMessage{"snapshot": json.RawMessage(tc.key), "versions": json.RawMessage(tc.indexed)}
+		if got := syncPreview(t.Context(), result, nil, json.RawMessage(tc.current), nil); got != tc.want {
+			t.Fatalf("got %d, want %d", got, tc.want)
+		}
+	}
+}
+
+func TestRAGLinkedCapabilities(t *testing.T) {
+	if os.Getenv("HOMEPILOT_TEST_OUTBOX") != "1" {
+		t.Skip("requires migrated local development database")
+	}
+	t.Chdir("../..")
+	ctx := t.Context()
+	db, err := catalog.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	const shop = "kg-link-test"
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`insert into catalog.collection_items(batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,content_hash)
+ values ('kg-link-test','p','shop_product','{"Name":"test"}','',now(),'pending','test'),
+ ('kg-link-test','a','auto_model','{"model":"test.kg.a"}','',now(),'pending','test')`)
+	check := func(mode, want string) {
+		t.Helper()
+		data, _, err := readDataset(ctx, tx, []string{shop})
+		var rows []struct {
+			Association struct{ Mode string }
+			Members     []struct{ Code string }
+		}
+		if err != nil || json.Unmarshal(data, &rows) != nil || len(rows) != 1 || rows[0].Association.Mode != mode {
+			t.Fatal(err, string(data))
+		}
+		if want == "" && len(rows[0].Members) != 0 || want != "" && (len(rows[0].Members) != 1 || rows[0].Members[0].Code != want) {
+			t.Fatal(string(data))
+		}
+	}
+	check("auto", "")
+	for i, model := range []string{"test.kg.a", "test.kg.a", "test.kg.b"} {
+		batch := shop + model + string(rune('1'+i))
+		exec(`insert into catalog.collection_items(batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,content_hash)
+ values ($1,'d','device',jsonb_build_object('model',$2::text,'version',$3::int),'',now(),'pending','test'),
+ ($1,'s/1/event/1','capability',jsonb_build_object('kind','DECLARES','memberKind','event','type','urn:miot-spec-v2:event:'||$1||':1','service','urn:miot-spec-v2:service:light:1'),'',now(),'pending','test'),
+ ($1,'s/1/event/2','capability','{"kind":"DECLARES","type":"urn:miot-spec-v2:event:bad:1"}','',now(),'rejected','test')`, batch, model, i+1)
+	}
+	check("auto", shop+"test.kg.a2")
+	exec(`update catalog.collection_items set payload='{"model":"test.kg.b","manual":true}' where batch_id=$1 and item_kind='auto_model'`, shop)
+	check("manual", shop+"test.kg.b3")
+	exec(`update catalog.collection_items set review_status='revoked' where batch_id=$1 and item_kind='capability' and review_status='pending'`, shop+"test.kg.b3")
+	check("manual", "")
+	exec(`update catalog.collection_items set review_status='revoked' where batch_id=$1 and item_kind='auto_model'`, shop)
+	check("none", "")
 }

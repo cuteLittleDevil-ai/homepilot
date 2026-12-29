@@ -21,15 +21,22 @@ import (
 
 // One SELECT gives both retrievers the same snapshot, including the approved
 // binding even when a device has no eligible capability declarations.
-const ragDataset = `with products as (
+const ragDataset = `with linked_specs as materialized (
+ select distinct on (d.payload->>'model') d.payload->>'model' as model,d.batch_id
+ from catalog.collection_items d
+ where d.item_kind='device' and d.review_status in ('pending','approved')
+ and exists(select 1 from catalog.collection_items c where c.batch_id=d.batch_id and c.item_kind='capability')
+ order by d.payload->>'model',(d.payload->>'version')::int desc,(d.payload->>'ts')::bigint desc,d.captured_at desc,d.batch_id
+), products as (
  select p.batch_id, p.payload->>'Name' as name, p.payload->>'SKU' as sku,
- coalesce(a.payload->>'model',p.payload->'Quote'->>'goodsId') as model, p.source_url, false as technical, p.payload->'Quote' as quote,
+ coalesce(a.payload->>'model',p.payload->'Quote'->>'goodsId') as model, p.source_url, s.batch_id as spec_batch, p.payload->'Quote' as quote,
  json_build_object('mode',case when a.batch_id is null then 'none' when a.payload->>'manual'='true' then 'manual' else 'auto' end,'source',a.source_url,'pending',p.review_status='pending') as association
  from catalog.collection_items p left join catalog.collection_items a on a.batch_id=p.batch_id and a.item_kind='auto_model' and a.review_status='pending'
+ left join linked_specs s on s.model=a.payload->>'model'
  where ($1::text[] is null or p.batch_id=any($1)) and p.item_kind='shop_product' and (p.review_status='pending' or (p.review_status='approved' and p.payload->>'Confirmed'='true'))
  and not exists(select 1 from catalog.collection_items l where l.batch_id=p.batch_id and l.item_kind='shop_link' and l.review_status='approved')
  union all
- select b.batch_id,b.payload->>'Name',b.payload->>'SKU',d.payload->>'model',b.source_url,true,
+ select b.batch_id,b.payload->>'Name',b.payload->>'SKU',d.payload->>'model',b.source_url,b.batch_id,
  (select p.payload->'Quote' from catalog.collection_items l join catalog.collection_items p using(batch_id)
   where l.item_kind='shop_link' and l.review_status='approved' and l.payload->>'Batch'=b.batch_id
   and p.item_kind='shop_product' and p.review_status='approved' and p.payload->>'Confirmed'='true'
@@ -45,8 +52,8 @@ select p.batch_id, json_build_object(
  'key',c.item_key,'code',split_part(c.payload->>'type',':',4),
  'service',split_part(c.payload->>'service',':',4),'kind',c.payload->>'memberKind',
  'url',c.source_url) order by c.item_key)
- from catalog.collection_items c where p.technical and c.batch_id=p.batch_id
- and c.item_kind='capability' and c.review_status='approved' and c.payload->>'kind'='DECLARES'),'[]')
+ from catalog.collection_items c where c.batch_id=p.spec_batch
+ and c.item_kind='capability' and (c.review_status='approved' or (p.association is not null and c.review_status='pending')) and c.payload->>'kind'='DECLARES'),'[]')
 ) as doc from products p)
 select coalesce(json_agg(doc order by batch_id),'[]') from evidence`
 
@@ -277,7 +284,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 	}
 	if errors.Is(graphErr, catalog.ErrPreviewMissing) {
 		trace.Status = "missing"
-		graph["message"] = "当前快照尚未建图，请点击「构建索引」。"
+		graph["message"] = "当前快照尚未建图，请等待自动同步后重新对比。若仍未建图，请在「索引与图谱管理」中点击「仅构建本地索引」。"
 	} else if graphErr != nil {
 		trace.Status = "failed"
 		slog.Warn("RAG 预览图不可用", "errorType", fmt.Sprintf("%T", graphErr))

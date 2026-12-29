@@ -88,6 +88,13 @@ func startLight(snapshot string, products, versions json.RawMessage, trial bool,
 			if base != "" {
 				s.Error = "增量更新失败，原图谱已保留。请检查缓存、BGE 和 DeepSeek 服务后重新预览。重试可能产生费用。"
 			}
+		} else if !trial {
+			// The worker exits only after publishing versions.json or renaming the
+			// incremental staging directory. Coalesce wakeups, never the snapshots.
+			select {
+			case lightPublished <- struct{}{}:
+			default:
+			}
 		}
 	}()
 }

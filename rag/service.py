@@ -183,6 +183,7 @@ def retrieve(body: Search | Build | Sync):
         runtime = app.state.runtime
         if isinstance(body, Sync):
             result = runtime.index.sync(body.batches, [p.model_dump(exclude_unset=True) for p in body.products], body.versions)
+            result["versions"] = runtime.index.active["versions"]
             result["stages"] = []
         elif isinstance(body, Build):
             result = runtime.index.build([p.model_dump(exclude_unset=True) for p in body.products], body.versions)

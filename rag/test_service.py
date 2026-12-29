@@ -71,9 +71,14 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(self.client.post("/index", json=dict(self.build, products=[invalid])).status_code, 422)
         self.runtime.index.build.assert_not_called()
         self.runtime.index.build.return_value = {}
-        self.runtime.index.sync.return_value = {}
+        self.runtime.index.sync.return_value = {"snapshot": "new"}
+        versions = {"1": "v", "unchanged": "old"}
+        self.runtime.index.active = {"versions": versions}
         body = dict(self.build, products=[product])
         self.assertEqual(self.client.post("/index", json=body).status_code, 200)
         self.runtime.index.build.assert_called_once_with([product], self.build["versions"])
-        self.assertEqual(self.client.post("/sync", json=dict(body, batches=["1"])).status_code, 200)
+        response = self.client.post("/sync", json=dict(body, batches=["1"]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["versions"], versions)
+        self.assertEqual(response.json()["snapshot"], "new")
         self.runtime.index.sync.assert_called_once_with(["1"], [product], self.build["versions"])

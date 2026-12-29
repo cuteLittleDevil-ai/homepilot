@@ -54,8 +54,10 @@ func main() {
 	}
 	h := &http.Server{Addr: addr, Handler: s.routes(addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	logRAGStartup()
+	go watchLightExports(context.Background())
 	if s.autoRAG {
 		go s.watchRAG(context.Background())
+		go s.watchSpecs(context.Background())
 	}
 	slog.Info("HomePilot", "url", "http://"+addr)
 	if err := h.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

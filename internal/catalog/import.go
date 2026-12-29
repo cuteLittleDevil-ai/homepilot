@@ -85,21 +85,27 @@ func ReadSnapshot(dir string) ([]Item, error) {
 			}
 			delete(details, d.Type)
 		}
-		// One content-addressed batch per specification. A changed declaration
-		// must never inherit an earlier decision for that specification.
-		payload, _ := json.Marshal(d)
-		batch := "miot-" + hash(append(slices.Clone(payload), spec.Source.Hash...))
-		rows = append(rows, Item{batch, d.Type, "device", b.Index.URL, hash(payload), b.Index.Captured, payload})
-		for _, e := range spec.Edges {
-			key := fmt.Sprintf("%s/%d/%s/%d", d.Type, e.SIID, e.MemberKind, e.IID)
-			data, _ := json.Marshal(e)
-			rows = append(rows, Item{batch, key, "capability", spec.Source.URL, hash(data), spec.Source.Captured, data})
-		}
+		rows = append(rows, specItems(d, b.Index, spec)...)
 	}
 	if len(details) != 0 {
 		return nil, errors.New("unknown spec")
 	}
 	return rows, nil
+}
+
+func specItems(d miot.Device, index miot.Source, spec miot.Details) []Item {
+	var rows []Item
+	// One content-addressed batch per specification. A changed declaration
+	// must never inherit an earlier decision for that specification.
+	payload, _ := json.Marshal(d)
+	batch := "miot-" + hash(append(slices.Clone(payload), spec.Source.Hash...))
+	rows = append(rows, Item{batch, d.Type, "device", index.URL, hash(payload), index.Captured, payload})
+	for _, e := range spec.Edges {
+		key := fmt.Sprintf("%s/%d/%s/%d", d.Type, e.SIID, e.MemberKind, e.IID)
+		data, _ := json.Marshal(e)
+		rows = append(rows, Item{batch, key, "capability", spec.Source.URL, hash(data), spec.Source.Captured, data})
+	}
+	return rows
 }
 
 // One statement makes a replay atomic without creating staging tables.
