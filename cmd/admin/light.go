@@ -1,0 +1,272 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+type lightDetail struct {
+	Name    string `json:"name"`
+	Chunks  int    `json:"chunks"`
+	Extract int    `json:"extract"`
+	Summary int    `json:"summary"`
+	Ms      int    `json:"ms"`
+	Reused  bool   `json:"reused"`
+}
+
+type lightEvent struct {
+	Details []lightDetail `json:"details,omitempty"`
+	Reused  int           `json:"reused"`
+	Vectors int           `json:"vectors"`
+	Phase   string        `json:"phase"`
+	Done    int           `json:"done"`
+	Calls   int           `json:"calls"`
+	Nodes   int           `json:"nodes"`
+	Edges   int           `json:"edges"`
+}
+
+type lightStatus struct {
+	lightEvent
+	Trial    bool   `json:"trial"`
+	Snapshot string `json:"snapshot"`
+	Total    int    `json:"total"`
+	Running  bool   `json:"running"`
+	Error    string `json:"error,omitempty"`
+}
+
+var lightJob struct {
+	sync.Mutex
+	status lightStatus
+}
+
+func lightState() lightStatus {
+	lightJob.Lock()
+	defer lightJob.Unlock()
+	return lightJob.status
+}
+
+func lightProgress(c *gin.Context) { c.JSON(http.StatusOK, lightState()) }
+
+// Both build routes hold ragSlot through launch. The worker owns a copy of the same
+// dataset and outlives the HTTP request, without holding the SQL transaction.
+func startLight(snapshot string, products, versions json.RawMessage, trial bool) {
+	var rows []json.RawMessage
+	json.Unmarshal(products, &rows)
+	input, _ := json.Marshal(gin.H{"snapshot": snapshot, "products": products, "versions": versions, "trial": trial})
+	lightJob.Lock()
+	lightJob.status = lightStatus{lightEvent: lightEvent{Phase: "prepare"}, Trial: trial, Snapshot: snapshot, Total: len(rows), Running: true}
+	lightJob.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
+		defer cancel()
+		cmd := lightCommand(ctx, input)
+		err := runLight(cmd, func(event lightEvent) {
+			lightJob.Lock()
+			lightJob.status.lightEvent = event
+			lightJob.Unlock()
+		})
+		lightJob.Lock()
+		defer lightJob.Unlock()
+		s := &lightJob.status
+		s.Running = false
+		if err != nil || s.Phase != "complete" || s.Done != s.Total {
+			s.Error = "建图未完成，请检查本地 BGE、LightRAG 环境与 DeepSeek 服务。已完成的商品可在同一快照重试时复用。"
+		}
+	}()
+}
+
+// Keep SDK logs and errors out of the API, including potentially sensitive text.
+func runLight(cmd *exec.Cmd, update func(lightEvent)) error {
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(out)
+	for scanner.Scan() {
+		raw, ok := strings.CutPrefix(scanner.Text(), "progress ")
+		var event lightEvent
+		if ok && json.Unmarshal([]byte(raw), &event) == nil {
+			update(event)
+		}
+	}
+	if scanner.Err() != nil {
+		out.Close()
+	}
+	return cmd.Wait()
+}
+
+type lightHit struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Text  string `json:"text"`
+	Edges []struct {
+		Source   string `json:"source"`
+		Target   string `json:"target"`
+		Keywords string `json:"keywords"`
+	} `json:"edges"`
+}
+
+var lightSnapshot = regexp.MustCompile("^[a-f0-9]{64}$")
+
+func (s server) compareLight(ctx context.Context, snapshot, query string, limit int) gin.H {
+	if !lightSnapshot.MatchString(snapshot) {
+		return gin.H{"message": "快照标识无效，已跳过 LightRAG。"}
+	}
+	if job := lightState(); job.Running && job.Snapshot == snapshot {
+		return gin.H{"message": "当前快照正在建图，完成后请重新对比。"}
+	}
+	raw, err := os.ReadFile(".rag/light/" + snapshot + "/versions.json")
+	if os.IsNotExist(err) {
+		return gin.H{"message": "此快照尚未完成建图。打开 DeepSeek 抽取开关，点击「构建 LightRAG」。"}
+	}
+	var versions map[string]string
+	if err != nil || json.Unmarshal(raw, &versions) != nil || len(versions) == 0 {
+		return gin.H{"message": "无法读取 LightRAG 快照，请重新建图。"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	input, _ := json.Marshal(gin.H{"query": query, "snapshot": snapshot, "topK": limit})
+	cmd := lightCommand(ctx, input)
+	output, err := cmd.Output()
+	var hits []lightHit
+	if err != nil || json.Unmarshal(output, &hits) != nil || hits == nil || len(hits) > limit {
+		return gin.H{"message": "LightRAG 本地查询失败，请检查 BGE 和独立图谱。"}
+	}
+	if len(hits) == 0 {
+		return gin.H{"message": "没有召回相关图谱证据。"}
+	}
+	ids := make([]string, len(hits))
+	for i, h := range hits {
+		ids[i] = h.ID
+	}
+	products, hashes, err := readDataset(ctx, s.db, ids)
+	var rows []ragProduct
+	var current map[string]string
+	if err != nil || json.Unmarshal(products, &rows) != nil || json.Unmarshal(hashes, &current) != nil || !matchLight(hits, rows, versions, current) {
+		return gin.H{"message": "LightRAG 商品证据已变化或无法核验，请检查索引并重新建图。"}
+	}
+	return gin.H{"rows": hits}
+}
+
+func matchLight(hits []lightHit, products []ragProduct, versions, current map[string]string) bool {
+	byID := map[string]ragProduct{}
+	for _, p := range products {
+		byID[p.ID] = p
+	}
+	for i, h := range hits {
+		p, ok := byID[h.ID]
+		if !ok || versions[h.ID] == "" || versions[h.ID] != current[h.ID] {
+			return false
+		}
+		hits[i].Name = p.Name
+		hits[i].URL = p.URL
+		delete(byID, h.ID)
+	}
+	return true
+}
+
+func lightCommand(ctx context.Context, input []byte) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, ".rag/venv/bin/python", "-B", "rag/light_worker.py")
+	cmd.Stdin = bytes.NewReader(input)
+	cmd.Env = append(os.Environ(), "PYTHON_DOTENV_DISABLED=1")
+	return cmd
+}
+
+func lightReady(c *gin.Context) bool {
+	if lightState().Running {
+		c.JSON(409, gin.H{"error": "LightRAG 正在建图，请等待完成"})
+		return false
+	}
+	for _, file := range []string{".rag/venv/bin/python", "rag/light_worker.py", ".secrets/deepseek_api_key"} {
+		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			c.JSON(503, gin.H{"error": "请先安装 LightRAG 并配置 DeepSeek 密钥"})
+			return false
+		}
+	}
+	return true
+}
+
+func (s server) lightCandidates(c *gin.Context) {
+	var rows []struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		SKU   string `json:"sku"`
+		Model string `json:"model"`
+	}
+	if err := s.db.QueryRow(c.Request.Context(), ragDataset, nil).Scan(&rows); err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(200, rows)
+}
+
+func validTrialIDs(ids []string) bool {
+	if len(ids) != 10 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+// A trial never calls /index or updates the Neo4j preview.
+func (s server) lightTrial(c *gin.Context) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if c.ShouldBindJSON(&req) != nil || !validTrialIDs(req.IDs) {
+		c.JSON(400, gin.H{"error": "请选择 10 款不同的商品"})
+		return
+	}
+	select {
+	case ragSlot <- struct{}{}:
+		defer func() { <-ragSlot }()
+	default:
+		c.JSON(429, gin.H{"error": "索引服务忙，请稍后重试"})
+		return
+	}
+	if !lightReady(c) {
+		return
+	}
+	products, versions, err := readDataset(c.Request.Context(), s.db, req.IDs)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	var selected map[string]string
+	if json.Unmarshal(versions, &selected) != nil || len(selected) != 10 {
+		c.JSON(409, gin.H{"error": "可用商品已变化，请重新选择"})
+		return
+	}
+	for _, id := range req.IDs {
+		if selected[id] == "" {
+			c.JSON(409, gin.H{"error": "商品已变化，请重新选择"})
+			return
+		}
+	}
+	snapshot := fmt.Sprintf("%x", sha256.Sum256(versions))
+	startLight(snapshot, products, versions, true)
+	c.JSON(202, lightState())
+}

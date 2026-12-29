@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Alert, Button, Drawer, Input, Tabs, Select, Tag } from 'antd'
+import { useEffect, useState } from 'react'
+import { Alert, App, Modal, Progress, Switch, Button, Drawer, Input, Tabs, Select, Tag } from 'antd'
 import { SearchOutlined } from '@ant-design/icons'
 import { api, date, useData } from './api'
 import { routes, useRagTiming, type TimedResult } from './RagTiming'
@@ -31,6 +31,7 @@ type GraphHit = {
 }
 type Result = TimedResult & {
   sources?:Record<string,{model:string,association?:{mode:string,source?:string,pending:boolean}}>
+  light?: { message?: string; rows?: (Evidence & {edges: {source: string; target: string; keywords: string}[]})[] }
   graph: { model?: string; message?: string; version?: string; rows?: GraphHit[] }
   capabilities: string[]
   count: number; chunks: number
@@ -234,6 +235,126 @@ function GraphRanking({result, onTime}: {result: Result; onTime: () => void}) {
   </section>
 }
 
+function LightRanking({result, onTime}: {result: Result; onTime: () => void}) {
+  const rows = result.light?.rows ?? []
+  const ranks = new Map(result.graph?.rows?.map((hit, i) => [hit.id, i + 1]))
+  const overlap = rows.filter(row => ranks.has(row.id)).length
+  return <section className="rag-panel">
+    <div className="rag-heading">
+      <h3>LightRAG · 语义图谱</h3>
+      {!!rows.length && <Button type="link" size="small" onClick={onTime}>
+        含启动与核验 {(result.timing.lightMs ?? 0).toFixed(1)} ms ›
+      </Button>}
+    </div>
+    <p className="rag-source">本地 BGE 按问题检索实体和关系。抽取结果仅供参考，需核对原文。</p>
+    {(!result.light || result.light.message) && <Alert type="info" showIcon
+      title={result.light?.message ?? '请重启管理后台以启用 LightRAG 对比。'} />}
+    {!!rows.length && <div className="rag-score">
+      <Tag color="cyan">召回 {rows.length} 款</Tag>
+      {result.graph?.rows ? `KG-RAG 召回 ${ranks.size} 款 · 共同命中 ${overlap} 款` : 'KG-RAG 暂无可比较的结果'}
+    </div>}
+    {rows.map((row, i) => <article key={row.id}>
+      <div className="rag-title"><b>{i + 1}</b>{row.name}
+        {result.graph?.rows && <Tag color={ranks.has(row.id) ? 'green' : 'default'}>
+          {ranks.has(row.id) ? 'KG-RAG #' + ranks.get(row.id) : '仅 LightRAG 命中'}
+        </Tag>}
+      </div>
+      <div className="rag-score">{row.edges.length ? '候选关系' : '命中实体片段，未召回同段关系'}</div>
+      {row.edges.map((edge, j) => <div className="rag-edge" key={j}>
+        {edge.source} → {edge.keywords} → {edge.target}
+      </div>)}
+      <details className="rag-declaration">
+        <summary>查看命中原文</summary>
+        <Source doc={row} />
+      </details>
+    </article>)}
+  </section>
+}
+
+type TrialProduct = {id: string; name: string; sku: string; model: string}
+type LightJob = {
+  trial?: boolean
+  details?: {name: string; chunks: number; extract: number; summary: number; ms: number; reused: boolean}[]
+  phase: string; snapshot: string; running: boolean; error?: string
+  total: number; done: number; reused: number; vectors: number; calls: number; nodes: number; edges: number
+}
+const phases: Record<string, string> = {
+  prepare: '准备独立图谱', insert: '商品分段', extract: 'DeepSeek 抽取', summary: 'DeepSeek 合并摘要',
+  embed: '本地 BGE 向量化', save: '保存商品图谱', complete: '图谱已保存',
+}
+
+function LightProgress({job}: {job: LightJob}) {
+  const complete = !job.running && !job.error && job.phase === 'complete'
+  return <section className="rag-panel" aria-live="polite">
+    <div className="rag-heading">
+      <h3>LightRAG · {job.trial ? '10 款试跑' : '全量建图'}</h3>
+      <Tag color={job.error ? 'error' : complete ? 'success' : 'processing'}>
+        {job.error ? '失败 · ' : ''}{phases[job.phase]}
+      </Tag>
+    </div>
+    <div className="rag-score">
+      <b>已处理 {job.done} / {job.total} 款商品</b>
+      <span>复用 {job.reused} 款</span>
+      <span>DeepSeek 请求 {job.calls} 次</span>
+      <span>BGE 编码 {job.vectors} 条</span>
+      <span title={job.snapshot}>快照 {job.snapshot.slice(0, 10)}</span>
+    </div>
+    <Progress percent={complete ? 100 : Math.min(99, Math.floor(job.done * 100 / job.total))}
+      status={job.error ? 'exception' : complete ? 'success' : 'active'} />
+    <div className="rag-source">{complete
+      ? `已独立保存至 LightRAG ${job.trial ? '试跑图谱' : '本地图谱'}，共 ${job.nodes} 个实体、${job.edges} 条候选关系。${job.trial ? '' : '同一快照下可与 Neo4j 中的 KG-RAG 预览图对比。候选关系尚未发布为业务事实。'}`
+      : '逐款分段、抽取实体和关系、向量化并保存。进度按已保存的商品数计算。'}</div>
+    {job.trial && <>
+      <p className="rag-source">每款商品的请求数为抽取与合并之和。分片可以复用缓存，合并请求计入触发它的商品。试跑图不参与全量对比。</p>
+      {!!job.details?.length && <div className="rag-trial">
+        <table>
+          <thead><tr><th>商品</th><th>分片</th><th>抽取请求</th><th>合并请求</th><th>总请求</th><th>耗时</th></tr></thead>
+          <tbody>{job.details.map((item, i) => <tr key={i}>
+            <td>{i >= job.done && <Tag color={job.error ? 'error' : 'processing'}>{job.error ? '中断' : '处理中'}</Tag>}
+              {item.reused && <Tag>复用</Tag>}{item.name}</td>
+            <td>{i >= job.done ? '待统计' : item.chunks}</td>
+            <td>{item.extract}</td><td>{item.summary}</td><td><b>{item.extract + item.summary}</b></td>
+            <td>{(item.ms / 1000).toFixed(1)} s</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+    </>}
+    {job.error && <Alert showIcon type="error" title={job.error} />}
+  </section>
+}
+
+function TrialPicker({close, started}: {close: () => void; started: (job: LightJob) => void}) {
+  const {data, error} = useData<TrialProduct[]>('rag/light/trial')
+  const [selection, setSelection] = useState<string[]>()
+  const [sending, setSending] = useState(false)
+  const [failure, setFailure] = useState('')
+  const ids = selection ?? data?.slice(0, 10).map(row => row.id) ?? []
+  async function submit() {
+    if (sending || ids.length !== 10) return
+    setSending(true)
+    try {
+      started(await api<LightJob>('rag/light/trial', {ids}))
+    } catch (e) {
+      setFailure((e as Error).message)
+      setSending(false)
+    }
+  }
+  return <Modal open title="LightRAG · 选 10 款试跑" width={660}
+    closable={!sending} keyboard={!sending} onCancel={() => !sending && close()}
+    confirmLoading={sending} okButtonProps={{disabled: ids.length !== 10}}
+    okText="确认试跑并调用 DeepSeek" cancelText="取消" onOk={submit}>
+    <p>已选 <b>{ids.length} / 10</b> 款。默认选择前 10 款，移除后可按商品名或型号搜索替换。</p>
+    <Select mode="multiple" style={{width:'100%'}} aria-label="选择试跑商品"
+      placeholder="搜索商品名或型号" loading={!data && !error} disabled={sending}
+      showSearch={{optionFilterProp:'label'}} maxCount={10} allowClear
+      value={ids} onChange={setSelection}
+      options={data?.map(row => ({value: row.id, label: [row.name, row.sku, row.model].filter(Boolean).join(' · ')}))} />
+    <p className="rag-source">仅发送所选商品的名称、型号、规格和商城文本（含 OCR）。每款可能触发多次请求，按用量计费。试跑独立保存，不影响全量索引，同组同版本重跑复用已完成商品。</p>
+    {data && data.length < 10 && <Alert type="warning" title="可用商品不足 10 款" />}
+    {(failure || error) && <Alert type="error" title={failure || error} />}
+  </Modal>
+}
+
 export function RagLab() {
   const timing = useRagTiming()
   const [query, setQuery] = useState(examples[0].query)
@@ -246,24 +367,58 @@ export function RagLab() {
   const queue = status.data?.queue
   const [error, setError] = useState('')
   const [searching, setSearching] = useState(false)
-  const [building, setBuilding] = useState(false)
+  const [buildMode, setBuildMode] = useState<'local' | 'light'>()
+  const building = !!buildMode
   const [notice, setNotice] = useState('')
+  const {modal} = App.useApp()
+  const [light, setLight] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const [job, setJob] = useState<LightJob>()
+  const [progressError, setProgressError] = useState(false)
+  useEffect(() => {
+    let active = true
+    let timer: number
+    async function poll() {
+      try {
+        const current = await api<LightJob>('rag/light')
+        if (!active) return
+        setJob(current)
+        setProgressError(false)
+        if (!current.running) return
+      } catch {
+        if (!active) return
+        setProgressError(true)
+      }
+      timer = window.setTimeout(poll, 1500)
+    }
+    if (!building) void poll()
+    return () => { active = false; clearTimeout(timer) }
+  }, [building, picking])
   const busy = searching || building
-  async function build() {
+  function confirmBuild() {
+    modal.confirm({
+      title: '构建索引并调用 DeepSeek？',
+      content: '本次快照的全部商品名称、型号、规格和商城文本（含 OCR）将按需分批发给 DeepSeek，按用量计费。向量化在本地执行。关闭页面后后台仍会继续。',
+      okText: '确认构建并抽取', cancelText: '取消', onOk: () => { void build(true) },
+    })
+  }
+  async function build(withLight: boolean) {
     if (busy) return
-    setBuilding(true)
+    setBuildMode(withLight ? 'light' : 'local')
     setData(undefined)
     setError('')
     setNotice('')
     try {
-      const result = await api<Pick<Result, 'count' | 'vectors' | 'encoded' | 'snapshot' | 'timing' | 'graph'>>('rag/index', {})
+      const result = await api<Pick<Result, 'count' | 'vectors' | 'encoded' | 'snapshot' | 'timing' | 'graph'> & {light?: LightJob}>('rag/index', {light: withLight})
+      if (withLight && !result.light) throw Error('后台未启动 LightRAG，请更新并重启管理后台')
+      if (result.light) setJob(result.light)
       if (!result.graph) throw Error("请重启管理后台以启用 KG-RAG")
       if (result.graph.message) setError(result.graph.message)
-      setNotice(`向量与关键词索引已就绪 · 快照 ${result.snapshot.slice(0, 10)} · ${result.count} 个商品 · 复用 ${result.vectors - result.encoded} 个向量 · 新建 ${result.encoded} 个 · 总耗时 ${result.timing.serverMs.toFixed(1)} ms（取数 ${result.timing.sqlMs.toFixed(1)} ms，索引服务 ${result.timing.serviceMs.toFixed(1)} ms，图谱 ${result.timing.graphMs?.toFixed(1)} ms）${result.graph.message ? "" : " · 已建预览图"}`)
+      setNotice(`向量与关键词索引已就绪 · 快照 ${result.snapshot.slice(0, 10)} · ${result.count} 个商品 · 复用 ${result.vectors - result.encoded} 个向量 · 新建 ${result.encoded} 个 · 本地耗时 ${result.timing.serverMs.toFixed(1)} ms（取数 ${result.timing.sqlMs.toFixed(1)} ms，索引服务 ${result.timing.serviceMs.toFixed(1)} ms，图谱 ${(result.timing.graphMs ?? 0).toFixed(1)} ms）${result.graph.message ? "" : " · 已建预览图"}`)
     } catch (e) {
       setError((e as Error).message)
     } finally {
-      setBuilding(false)
+      setBuildMode(undefined)
       setRevision(v => v + 1)
     }
   }
@@ -316,21 +471,41 @@ export function RagLab() {
           </> : <Tag>手动同步</Tag>}
         </>}
         <Button size="small" disabled={busy} onClick={() => setRevision(v => v + 1)}>刷新状态</Button>
-        <Button size="small" loading={building} disabled={searching} onClick={build}>构建索引</Button>
+        <Button size="small" loading={buildMode === 'local'} disabled={busy} onClick={() => void build(false)}>仅构建本地索引</Button>
+      </div>
+      <div className="rag-index rag-meta">
+        <b>LightRAG 语义图谱</b>
+        <Switch aria-label="DeepSeek 抽取" checked={light} onChange={setLight} disabled={busy || job?.running} />
+        <span>DeepSeek 抽取</span>
+        <Button type="primary" size="small" disabled={busy || !light || job?.running}
+          onClick={() => setPicking(true)}>选 10 款试跑</Button>
+        <Button size="small" loading={buildMode === 'light'}
+          disabled={busy || !light || job?.running} onClick={confirmBuild}>全量构建 LightRAG</Button>
+        <span>{job?.running ? '正在建图' : light ? '试跑和全量建图均按用量计费。' : '打开开关后可手动建图，按用量计费。'}「开始对比」仅在本地查询。</span>
       </div>
     </div>
+    {picking && <TrialPicker close={() => setPicking(false)} started={current => {
+      setPicking(false)
+      setJob(current)
+      setError('')
+      setNotice('')
+    }} />}
+    {buildMode === 'light' && <Alert type="info" showIcon title="正在构建本地索引，完成后启动 LightRAG 建图…" />}
+    {!building && job?.total ? <LightProgress job={job} /> : null}
+    {progressError && <Alert type="warning" showIcon title="暂时无法读取 LightRAG 进度，正在重试。请勿重复发起抽取。" />}
     {notice && <Alert type="success" showIcon title={notice} />}
     {error && <Alert type="error" showIcon title={error} />}
     <div className="rag-meta">
       <Tag color="cyan">采集实验预览</Tag>
       {data && <span title={data.snapshot}>结果快照 {data.snapshot.slice(0, 10)} · {data.model}</span>}
-      <small>{!index?.count && "首次使用请构建索引。"}排名不能证明兼容性或自动化支持。</small>
+      <small>{!index?.count && "首次使用请先构建本地索引。"}排名不能证明兼容性或自动化支持。</small>
     </div>
-    {busy && <Alert type="info" showIcon title={building ? "正在构建向量与 BM25 索引…" : "正在检索并核对证据…"} />}
+    {busy && buildMode !== 'light' && <Alert type="info" showIcon title={building ? "正在构建向量与 BM25 索引…" : "正在检索并核对证据…"} />}
     {data && <div className="rag-grid">
+      <GraphRanking result={data} onTime={() => timing.showLatest('graph')} />
+      <LightRanking result={data} onTime={() => timing.showLatest('light')} />
       <Ranking sources={data.sources} onTime={() => timing.showLatest('vector')} rows={data.vector} hybrid={false} time={'向量检索 ' + data.vectorMs + ' ms'} />
       <Ranking sources={data.sources} onTime={() => timing.showLatest('hybrid')} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
-      <GraphRanking result={data} onTime={() => timing.showLatest('graph')} />
     </div>}
     <small>图谱支持精确型号、能力核验和关联扩展。在「原始证据」中展开能力查看各通道声明。向量与 BM25 各召回最多 50 个商品。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
   </div>

@@ -20,7 +20,7 @@ type Startup = {
 export type TimedResult = {
   graphTrace?: GraphTrace
   startup: Startup
-  timing: { sqlMs: number; serviceMs: number; serverMs: number; graphMs?: number }
+  timing: { sqlMs: number; serviceMs: number; serverMs: number; graphMs?: number; lightMs?: number }
   stages: Stage[]
   snapshot: string; model: string; encoded: number; vectors: number
 }
@@ -31,7 +31,7 @@ type Run = {
 }
 const key = 'homepilot.rag.timings.v1'
 const labels: Record<string, string> = {
-  graph: '知识图谱 · KG-RAG',
+  light: 'LightRAG 本地查询', graph: '知识图谱 · KG-RAG',
   sql: 'PostgreSQL 取数', verify: '核对审核状态与证据', imports: 'Python 依赖与输入', documents: '生成文本与快照',
   service: '检索服务通信与处理', warmup: 'BGE 推理预热', torch: '加载 PyTorch', transformers: '加载 Transformers', fingerprint: '计算模型指纹',
   tokenizer: '加载分词器', model: '加载 BGE 模型', connect: '连接 Qdrant',
@@ -60,18 +60,19 @@ function loadHistory(): Run[] {
 function measure(total: number, topK: number, result?: TimedResult): Run {
   const base = { at: Date.now(), total, topK }
   if (!result) return { ...base, stages: [] }
-  const { sqlMs, serviceMs, serverMs, graphMs = 0 } = result.timing
+  const { sqlMs, serviceMs, serverMs, graphMs = 0, lightMs = 0 } = result.timing
   const { snapshot, model, encoded, vectors } = result
   const pythonMs = result.stages.reduce((sum, s) => sum + s.ms, 0)
   return { ...base, graphTrace: result.graphTrace, startup: result.startup, snapshot, model, encoded, vectors, stages: [
-    ...result.stages, ...(graphMs || result.graphTrace ? [{ name: 'graph', ms: graphMs }] : []), { name: 'verify', ms: sqlMs },
+    ...result.stages, ...(graphMs || result.graphTrace ? [{ name: 'graph', ms: graphMs }] : []), ...(lightMs ? [{name: 'light', ms: lightMs}] : []), { name: 'verify', ms: sqlMs },
     { name: 'service', ms: Math.max(0, serviceMs - pythonMs) },
-    { name: 'go', ms: Math.max(0, serverMs - sqlMs - serviceMs - graphMs) },
+    { name: 'go', ms: Math.max(0, serverMs - sqlMs - serviceMs - graphMs - lightMs) },
     { name: 'browser', ms: Math.max(0, total - serverMs) },
   ] }
 }
 
 const scopes = {
+  light: { title: 'LightRAG · 本地查询', stages: ['light'], note: '包含独立进程启动、加载图谱、本地 BGE 编码、检索和商品证据核验。' },
   vector: { title: 'Vector · 向量检索', stages: ['query', 'search', 'rank'], note: '包含问题向量化和向量召回。' },
   hybrid: { title: 'Hybrid · 混合检索新增耗时', stages: ['bm25', 'rrf'], note: '复用向量结果，仅统计 BM25 关键词排名和 RRF 融合。' },
   graph: { title: 'KG-RAG · 图查询', stages: ['graph'], note: '仅统计图查询阶段，不含后续 PostgreSQL 证据核验。' },

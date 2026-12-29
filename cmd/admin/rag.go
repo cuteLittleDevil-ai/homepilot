@@ -133,6 +133,18 @@ func (s server) runRAG(c *gin.Context, path string) {
 		c.JSON(429, gin.H{"error": "本地模型正在检索，请稍后重试"})
 		return
 	}
+	var build struct {
+		Light bool `json:"light"`
+	}
+	if path == "/index" && c.Request.ContentLength != 0 {
+		if c.ShouldBindJSON(&build) != nil {
+			c.JSON(400, gin.H{"error": "索引构建参数无效"})
+			return
+		}
+		if build.Light && !lightReady(c) {
+			return
+		}
+	}
 	ctx := c.Request.Context()
 	var sqlTime time.Duration
 	var products, versions json.RawMessage
@@ -274,6 +286,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 	response["graph"], _ = json.Marshal(graph)
 	trace.begin("")
 	graphTime := trace.since.Sub(graphStart)
+	var lightTime time.Duration
 	if path == "/search" {
 		trace.Version = fmt.Sprint(version)
 		response["graphTrace"], _ = json.Marshal(trace)
@@ -311,8 +324,21 @@ func (s server) runRAG(c *gin.Context, path string) {
 		}
 		response["sources"], _ = json.Marshal(sources)
 		sqlTime = time.Since(sqlStart)
+		lightStart := time.Now()
+		light := s.compareLight(ctx, snapshot, req.Query, req.TopK)
+		lightTime = time.Since(lightStart)
+		response["light"], _ = json.Marshal(light)
+	}
+	if build.Light {
+		if !lightSnapshot.MatchString(snapshot) {
+			c.JSON(502, gin.H{"error": "快照标识无效，未启动 LightRAG"})
+			return
+		}
+		startLight(snapshot, products, versions, false)
+		response["light"], _ = json.Marshal(lightState())
 	}
 	response["timing"], _ = json.Marshal(gin.H{
+		"lightMs":   lightTime.Seconds() * 1000,
 		"graphMs":   graphTime.Seconds() * 1000,
 		"sqlMs":     sqlTime.Seconds() * 1000,
 		"serviceMs": searchTime.Seconds() * 1000,

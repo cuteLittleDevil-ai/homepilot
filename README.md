@@ -172,7 +172,24 @@ make run
 
 检测到模型权重时，`make run` 自动构建并等待 `rag` 和 Qdrant 就绪，再启动 Go 管理后台。没有权重时仍可启动采集和审核页面。单独启动或更新检索服务可运行 `docker compose up -d --build --wait rag`。更换模型文件后执行 `docker compose restart rag` 重新加载。退出 Go 后容器保持运行，可用 `docker compose stop rag` 释放模型内存。
 
-打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，首次点击「构建索引」，再选择示例点击「开始对比」。Go 的 `POST /api/rag/index` 从 PostgreSQL 读取审核快照并调用 FastAPI 的 `POST /index`。`POST /api/rag/compare` 只向 `POST /search` 传问题与 Top K，返回前批量核对三栏命中商品的审核资格和证据摘要。证据过期返回 409，请等待自动同步或重新构建。内部服务仅绑定主机回环地址，POST 需要 `X-HomePilot: admin` 请求头。`GET /health` 检查进程就绪，`GET /status` 查看启动数据，`POST /embed` 编码文本。
+打开 [RAG 实验室](http://127.0.0.1:8090/#rag)，首次点击「仅构建本地索引」，再选择示例点击「开始对比」。Go 的 `POST /api/rag/index` 从 PostgreSQL 读取审核快照并调用 FastAPI 的 `POST /index`。`POST /api/rag/compare` 只向 `POST /search` 传问题与 Top K，返回前批量核对三栏命中商品的审核资格和证据摘要。证据过期返回 409，请等待自动同步或重新构建。内部服务仅绑定主机回环地址，POST 需要 `X-HomePilot: admin` 请求头。`GET /health` 检查进程就绪，`GET /status` 查看启动数据，`POST /embed` 编码文本。
+
+#### 可选的 LightRAG 建图
+
+在仓库根目录准备独立的 Python 3.11 环境，并将 DeepSeek 密钥保存在本地已忽略的 `.secrets/deepseek_api_key`。只需首次安装依赖。
+
+```sh
+uv venv --python 3.11 .rag/venv
+uv pip install --python .rag/venv/bin/python -r rag/requirements-light.txt
+PYTHONPATH=rag .rag/venv/bin/python -B -m unittest discover -s rag/light_tests
+```
+
+打开默认关闭的「DeepSeek 抽取」，可先点击「选 10 款试跑」。默认预选前 10 款，可按名称或型号替换。确认后仅处理选中的 10 款，逐款展示分片数、抽取和合并请求次数、总请求数与耗时。合并计入触发它的商品，请求数按发起次数统计。试跑结果单独保存在 `.rag/light-trials/<snapshot>/`，同组选品和版本可复用缓存，不更新全量索引，也不参与「开始对比」。
+
+需要处理全部商品时，点击「全量构建 LightRAG」并确认费用。本地索引构建成功后，独立进程按本次全量商品快照逐款处理，将名称、型号、规格、商城描述与 OCR 片段交给 `deepseek-flash` 抽取和合并，向量由本地 BGE 生成。候选图保存在 `.rag/light/<snapshot>/`，不写入业务图谱。相同快照重跑复用已完成商品，快照变化会重新全量处理并产生费用。
+
+页面通过 `GET /api/rag/light` 读取当前后台进程最近一次任务的进度。关闭页面不停止任务，重启后台会丢失进度显示。自动同步和「开始对比」均不调用 DeepSeek，建图完成后「开始对比」将 KG-RAG 与 LightRAG 并排展示。LightRAG 使用同一快照，以原问题作为高、低层关键词，通过本地 BGE 执行 hybrid 图检索，按证据片段首次出现顺序去重到商品，最多展示 Top K 款。只展示与片段来源一致的候选关系，商品版本不一致时跳过该栏。耗时含独立进程启动、加载图谱和核验。
+
 
 #### KG-RAG 能力证据
 
@@ -180,7 +197,7 @@ make run
 
 同一批商品以快照派生的负版本号写入 `homepilot`，与正版本发布图隔离。重复构建复用同一版本，历史预览图保留。Outbox 只同步 Qdrant，快照改变后需重新点击「构建索引」。Neo4j 缺失或不可用时前两栏仍可查询。
 
-第三栏与耗时抽屉会显示本次查询路径。型号按带点的 MIoT 技术型号精确匹配，忽略大小写，每次指定一个起始型号。能力条件沿用中文别名及对应英文代码。
+KG-RAG 栏与耗时抽屉会显示本次查询路径。型号按带点的 MIoT 技术型号精确匹配，忽略大小写，每次指定一个起始型号。能力条件沿用中文别名及对应英文代码。
 
 | 查询示例 | 图谱行为 |
 |---|---|
