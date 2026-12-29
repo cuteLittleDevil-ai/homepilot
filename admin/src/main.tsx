@@ -165,7 +165,7 @@ const pages = [
     id: 'graph',
     title: '知识图谱',
     icon: ClusterOutlined,
-    hint: '按共享能力探索设备关系，查看双方的规格证据',
+    hint: '对照 KG-RAG 设备声明与 LightRAG 语义关系，追溯原始证据',
     view: (rev: number) => (
       <Suspense fallback={<Spin />}>
         <GraphView key={rev} />

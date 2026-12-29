@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { Activity, useState } from 'react'
 import { Alert, Empty, Pagination, Segmented, Select, Spin, Tag } from 'antd'
-import { Graph, type IElementEvent, type NodeData } from '@antv/g6'
+import { Diagram } from './Diagram'
+import { LightGraph } from './LightGraph'
+import './graph.css'
 import { DeviceRelations } from './DeviceRelations'
 import { useData } from './api'
 
@@ -19,109 +21,6 @@ type Release = { release_id: number; is_current: boolean; graph_status: string }
 const kinds: Record<string, string> = { property: '属性', action: '动作', event: '事件' }
 const colors: Record<string, string> = { property: '#117e76', action: '#6954bd', event: '#b3640a' }
 const size = 6
-const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
-
-function Diagram({
-  data,
-  list,
-  active,
-  select,
-}: {
-  data: Result
-  list: Member[]
-  active: number
-  select: (n: number) => void
-}) {
-  const holder = useRef<HTMLDivElement>(null)
-  const [error, setError] = useState(false)
-  useEffect(() => {
-    const container = holder.current!
-    const narrow = container.clientWidth < 465
-    const nodes: NodeData[] = [
-      {
-        id: 'model',
-        style: {
-          ports: [{ key: 'out', placement: 'right' }],
-          x: narrow ? 100 : 115,
-          y: 235,
-          size: narrow ? [120, 64] : [200, 64],
-          radius: 14,
-          fill: '#16324b',
-          labelText: narrow
-            ? short(data.model, 15) + '\n' + short(data.model.split('.').at(-1)!, 15)
-            : short(data.model, 25),
-          labelFill: '#ffffff',
-          labelFontWeight: 600,
-        },
-      },
-    ]
-    const edges = list.map((m, i) => {
-      const chosen = i === active
-      const color = colors[m.kind]
-      nodes.push({
-        id: String(i),
-        style: {
-          ports: [{ key: 'in', placement: 'left' }],
-          x: narrow ? 310 : 440,
-          y: 235 + 74 * (i - (list.length - 1) / 2),
-          size: narrow ? [160, 54] : [238, 54],
-          radius: 10,
-          stroke: color,
-          lineWidth: chosen ? 2 : 1,
-          fill: chosen ? color : '#fff',
-          cursor: 'pointer',
-          labelText:
-            short(m.code.split('.').at(-1)!, narrow ? 17 : 29) +
-            '\n' +
-            kinds[m.kind] +
-            '   ' +
-            m.siid +
-            ' / ' +
-            m.iid,
-          labelFill: chosen ? 'white' : color,
-          labelLineHeight: 18,
-        },
-      })
-      return {
-        source: 'model',
-        target: String(i),
-        style: {
-          sourcePort: 'out',
-          targetPort: 'in',
-          stroke: chosen ? color : '#b4c3d3',
-          lineWidth: chosen ? 2 : 1.3,
-          endArrow: true,
-        },
-      }
-    })
-    const graph = new Graph({
-      container,
-      data: { nodes, edges },
-      node: { type: 'rect', style: { labelPlacement: 'center', labelFontSize: narrow ? 14 : 13 } },
-      edge: { type: 'cubic-horizontal' },
-      animation: false,
-      autoResize: true,
-      autoFit: 'view',
-      padding: 14,
-      behaviors: ['drag-canvas', 'zoom-canvas'],
-    })
-    graph.on('node:click', (ev) => {
-      const i = Number((ev as IElementEvent).target.id)
-      if (Number.isInteger(i)) select(i)
-    })
-    graph.render().catch(() => {
-      if (!graph.destroyed) setError(true)
-    })
-    return () => graph.destroy()
-  }, [data, active, list, select])
-  return (
-    <div className="canvas">
-      <div style={{ height: '100%' }} ref={holder} />
-      {error && <Alert type="error" title="图形渲染失败" />}
-    </div>
-  )
-}
-
 function Explore({ data }: { data: Result }) {
   const [kind, setKind] = useState(''),
     [page, go] = useState(1),
@@ -149,7 +48,11 @@ function Explore({ data }: { data: Result }) {
       {m ? (
         <>
           <div className="explore">
-            <Diagram data={data} list={members} active={active} select={select} />
+            <Diagram center={data.model} active={active} select={select} list={members.map(member => ({
+              title: member.code.split('.').at(-1)!,
+              caption: kinds[member.kind] + '   ' + member.siid + ' / ' + member.iid,
+              color: colors[member.kind],
+            }))} />
             <div className="inspector">
               <h3>声明详情</h3>
               <Tag color={colors[m.kind]}>{kinds[m.kind]}</Tag>{' '}
@@ -256,7 +159,7 @@ function ModelPicker({ version, relations }: { version: number; relations: boole
   )
 }
 
-export default function GraphView() {
+function KnowledgeGraph() {
   const { data, error } = useData<Release[]>('releases')
   const [mode, setMode] = useState('设备关系')
   const [choice, change] = useState<number>()
@@ -266,6 +169,7 @@ export default function GraphView() {
   const version = choice ?? ready.find((v) => v.is_current)?.release_id ?? 0
   return (
     <section className="panel">
+      <h3>KG-RAG · 设备与能力</h3>
       <div className="toolbar">
         <Segmented options={['设备关系', '单设备能力']} value={mode} onChange={setMode} />
         <Select
@@ -287,4 +191,18 @@ export default function GraphView() {
       <ModelPicker key={version} version={version} relations={mode === '设备关系'} />
     </section>
   )
+}
+
+export default function GraphView() {
+  const [view, setView] = useState('KG-RAG')
+  return <>
+    <div className="toolbar">
+      <Segmented aria-label="图谱视图" options={['KG-RAG', 'LightRAG', '并排对比']} value={view} onChange={setView} />
+      {view === '并排对比' && <small>两侧独立选取中心节点，名称相同不代表已关联</small>}
+    </div>
+    <div className={view === '并排对比' ? 'graph-pair' : undefined}>
+      <Activity mode={view === 'LightRAG' ? 'hidden' : 'visible'}><KnowledgeGraph /></Activity>
+      <Activity mode={view === 'KG-RAG' ? 'hidden' : 'visible'}><LightGraph /></Activity>
+    </div>
+  </>
 }

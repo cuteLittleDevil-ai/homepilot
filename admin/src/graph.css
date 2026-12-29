@@ -1,0 +1,15 @@
+.graph-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.graph-pair .panel { padding: 16px; }
+.graph-pair .explore, .graph-pair .relation-view { grid-template-columns: minmax(0, 1fr); }
+.graph-pair .inspector { border-top: 1px solid #dee7ee; border-left: 0; }
+.graph-pair .canvas { height: 390px; }
+.light-explore .inspector { max-height: 480px; overflow: auto; }
+.light-explore .inspector h3 { margin: 12px 0; }
+.light-explore .inspector p { margin-top: 12px; }
+.light-explore details { border-top: 1px solid #dee7ee; padding-top: 14px; margin-top: 16px; }
+.light-explore summary { color: #52677d; cursor: pointer; }
+.light-description { max-height: 200px; overflow: auto; white-space: pre-line; line-height: 1.65; }
+.light-path { overflow-wrap: anywhere; color: #6954bd; }
+.light-pages { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-top: 16px; }
+.light-pages .ant-select { width: 220px; max-width: 100%; }
+@media (max-width: 1000px) { .graph-pair { grid-template-columns: minmax(0, 1fr); } }
