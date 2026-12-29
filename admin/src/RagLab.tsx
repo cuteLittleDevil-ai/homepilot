@@ -109,37 +109,22 @@ function Source({doc}: {doc: Evidence}) {
   </div>
 }
 
-function Ranking({rows, hybrid, time, onTime,sources}: {sources?:Result['sources'];rows: Hit[]; hybrid: boolean; time: string; onTime: () => void}) {
-  return <section className="rag-panel">
-    <div className="rag-heading">
-      <h3>{hybrid ? 'Hybrid · 混合检索' : 'Vector · 纯向量'}</h3>
-      <Button size="small" type="link" onClick={onTime}>{time} ›</Button>
+function ScoreDetails({hit, hybrid, sources}: {hit: Hit; hybrid: boolean; sources: Result['sources']}) {
+  const origin = sources?.[hit.doc.id]
+  const link = origin?.association
+  return <>
+    <div className="rag-score">
+      {hybrid && <span>RRF {hit.rrf.toFixed(5)}</span>}
+      <span>{hit.similarity == null ? '向量未召回' : '余弦 ' + hit.similarity.toFixed(4) + (hybrid ? ' · #' + hit.vectorRank : '')}</span>
+      {hybrid && <span>BM25 {hit.bmScore == null ? '未命中' : hit.bmScore.toFixed(2) + ' · #' + hit.bmRank}</span>}
     </div>
-    {rows.map((hit, i) => {
-      const origin=sources?.[hit.doc.id]
-      const link=origin?.association
-      const change = hit.vectorRank == null ? 0 : hit.vectorRank - i - 1
-      return <article key={hit.doc.id}>
-        <div className="rag-title">
-          <b>{i + 1}</b>{hit.doc.name}
-          {hybrid && change !== 0 && <Tag color={change > 0 ? 'green' : 'orange'}>
-            {change > 0 ? '↑' : '↓'} {Math.abs(change)}
-          </Tag>}
-        </div>
-        <div className="rag-score">
-          {hybrid && <span>RRF {hit.rrf.toFixed(5)}</span>}
-          <span>{hit.similarity == null ? '向量未召回' : '余弦 ' + hit.similarity.toFixed(4) + (hybrid ? ' · #' + hit.vectorRank : '')}</span>
-          {hybrid && <span>BM25 {hit.bmScore == null ? '未命中' : hit.bmScore.toFixed(2) + ' · #' + hit.bmRank}</span>}
-        </div>
-        {link&&<div>{link.pending&&<Tag>自动入库</Tag>}{link.mode!=='none'&&<>
-          <Tag color="gold">{link.mode==='auto'?'自动匹配 · 待核实':'手动关联 · 未核实能力'}</Tag>
-          <a href={link.source} target="_blank" rel="noreferrer">{origin?.model} ↗</a>
-        </>}</div>}
-        <Source doc={hit.doc} />
-        {hybrid && hit.bmDoc && <div><small>关键词另命中</small><Source doc={hit.bmDoc} /></div>}
-      </article>
-    })}
-  </section>
+    {link&&<div>{link.pending&&<Tag>自动入库</Tag>}{link.mode!=='none'&&<>
+      <Tag color="gold">{link.mode==='auto'?'自动匹配 · 待核实':'手动关联 · 未核实能力'}</Tag>
+      <a href={link.source} target="_blank" rel="noreferrer">{origin?.model} ↗</a>
+    </>}</div>}
+    <Source doc={hit.doc} />
+    {hybrid && hit.bmDoc && <div><small>关键词另命中</small><Source doc={hit.bmDoc} /></div>}
+  </>
 }
 
 const capabilityNames: Record<string, string> = {
@@ -152,7 +137,6 @@ const memberCode = (id: string) => id.split('.').pop()!
 const capabilityName = (id: string) => capabilityNames[memberCode(id)] ?? memberCode(id)
 
 function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
-  const [view, setView] = useState<string>()
   const route = result.graphTrace?.route
   const grouped = new Map<string, GraphHit['edges']>()
   for (const edge of row.edges) {
@@ -203,72 +187,94 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
       <span>{capabilityName(code)}</span>
       {matched.has(code) ? <span>✓ 有规格证据</span> : <span className="rag-unknown">? 未查到声明，支持情况未知</span>}
     </div>)}
-    {!!codes.length && <div className="rag-actions">
-      <Button type="link" size="small" onClick={() => setView('paths')}>查看关系图谱</Button>
-      <Button type="link" size="small" onClick={() => setView('evidence')}>查看原始证据</Button>
-    </div>}
-    <Drawer title={row.name} size={680} open={!!view} onClose={() => setView(undefined)}>
-      <div className="rag-source">{row.model} · {codes.length} 项能力 · {row.edges.length} 条声明</div>
-      <Tabs activeKey={view} onChange={setView} items={[
-        {key: 'paths', label: '关系图谱', children: paths},
-        {key: 'evidence', label: '原始证据', children: evidence},
-      ]} />
-    </Drawer>
+    {!!codes.length && <Tabs items={[
+      {key: 'paths', label: '关系图谱', children: paths},
+      {key: 'evidence', label: '原始证据', children: evidence},
+    ]} />}
   </>
 }
 
-function GraphRanking({result, onTime}: {result: Result; onTime: () => void}) {
-  const {graph, timing, graphTrace} = result
-  if (!graph) return <section className="rag-panel">请重启管理后台以启用 KG-RAG。</section>
-  return <section className="rag-panel">
-    <div className="rag-heading">
-      <h3>KG-RAG · 知识图谱</h3>
-      <Button size="small" type="link" onClick={onTime}>{result.graphTrace?.status === 'skipped' ? '已跳过图查询' : '图查询 ' + (timing.graphMs ?? 0).toFixed(2) + ' ms'} ›</Button>
-    </div>
-    {graphTrace?.route && <p className="rag-source"><Tag color="cyan">{routes[graphTrace.route]}</Tag>{graph.model} {result.capabilities.map(capabilityName).join('、')}</p>}
-    <p className="rag-source">能力声明仅证明接口存在，设备兼容性未知。</p>
-    {graph.message && <Alert type="info" showIcon title={graph.message} />}
-    {graph.rows?.map((row, i) => <article key={row.id}>
-      <div className="rag-title"><b>{i + 1}</b>{row.name}</div>
-      <DeclarationList row={row} result={result} />
-    </article>)}
-  </section>
+const methods = {vector: 'Vector', hybrid: 'Hybrid', graph: 'KG-RAG', light: 'LightRAG'}
+type Method = keyof typeof methods
+type Card = {id: string; name: string; metric: string; detail: React.ReactNode}
+type Column = {key: Method; caption: string; time: string; info?: string; cards: Card[]}
+
+function resultColumns(result: Result): Column[] {
+  const {graph, graphTrace, light, timing} = result
+  const kg = graph?.rows ?? []
+  const semantic = light?.rows ?? []
+  const ranks = new Map(kg.map((row, i) => [row.id, i + 1]))
+  const overlap = semantic.filter(row => ranks.has(row.id)).length
+  const ranked = (hits: Hit[], hybrid: boolean) => hits.map((hit, i) => {
+    const change = hit.vectorRank == null ? 0 : hit.vectorRank - i - 1
+    const movement = !change ? '' : (change > 0 ? ' · ↑' : ' · ↓') + Math.abs(change)
+    return {
+      id: hit.doc.id, name: hit.doc.name,
+      metric: hybrid ? 'RRF ' + hit.rrf.toFixed(5) + movement : '余弦 ' + (hit.similarity?.toFixed(4) ?? '未知'),
+      detail: <ScoreDetails hit={hit} hybrid={hybrid} sources={result.sources} />,
+    }
+  })
+  return [
+    {key: 'vector', caption: '纯向量', time: result.vectorMs + ' ms', cards: ranked(result.vector, false)},
+    {key: 'hybrid', caption: '混合检索', time: '增量 ' + result.extraMs + ' ms', cards: ranked(result.hybrid, true)},
+    {
+      key: 'graph', caption: graphTrace?.route ? routes[graphTrace.route] : '结构化图谱',
+      time: graphTrace?.status === 'skipped' ? '跳过查询' : (timing.graphMs ?? 0).toFixed(1) + ' ms',
+      info: graph ? graph.message : '请重启管理后台以启用 KG-RAG。',
+      cards: kg.map(row => ({
+        id: row.id, name: row.name,
+        metric: row.edges.length + ' 条声明 · ' + (row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'),
+        detail: <>
+          <p className="rag-source">{graph.model} {result.capabilities.map(capabilityName).join('、')} · 能力声明仅证明接口存在，设备兼容性未知。</p>
+          <DeclarationList row={row} result={result} />
+        </>,
+      })),
+    },
+    {
+      key: 'light', caption: '语义图谱', time: '含启动 ' + (timing.lightMs ?? 0).toFixed(1) + ' ms',
+      info: light ? light.message : '请重启管理后台以启用 LightRAG 对比。',
+      cards: semantic.map(row => ({
+        id: row.id, name: row.name,
+        metric: (row.edges.length ? row.edges.length + ' 条候选关系' : '实体片段') +
+          (ranks.has(row.id) ? ' · KG #' + ranks.get(row.id) : kg.length ? ' · KG 未命中' : ''),
+        detail: <>
+          <p className="rag-source">本地 BGE 检索实体和关系。候选关系需核对原文。
+            {graph?.rows && ` 与 KG-RAG 共同命中 ${overlap} 款。`}</p>
+          {row.edges.map((edge, j) => <div className="rag-edge" key={j}>
+            {edge.source} → {edge.keywords} → {edge.target}
+          </div>)}
+          <h4>命中原文</h4>
+          <Source doc={row} />
+        </>,
+      })),
+    },
+  ]
 }
 
-function LightRanking({result, onTime}: {result: Result; onTime: () => void}) {
-  const rows = result.light?.rows ?? []
-  const ranks = new Map(result.graph?.rows?.map((hit, i) => [hit.id, i + 1]))
-  const overlap = rows.filter(row => ranks.has(row.id)).length
-  return <section className="rag-panel">
-    <div className="rag-heading">
-      <h3>LightRAG · 语义图谱</h3>
-      {!!rows.length && <Button type="link" size="small" onClick={onTime}>
-        含启动与核验 {(result.timing.lightMs ?? 0).toFixed(1)} ms ›
-      </Button>}
+function Results({result, onTime}: {result: Result; onTime: (key: Method) => void}) {
+  const [selected, select] = useState<{method: Method; card: Card}>()
+  const columns = resultColumns(result)
+  return <>
+    <div className="rag-grid">
+      {columns.map(({key, caption, time, info, cards}) => <section key={key} className="rag-panel">
+        <div className="rag-heading"><h3>{methods[key]}</h3><small>{caption}</small></div>
+        <div className="rag-heading">
+          <small>{cards.length} 款</small>
+          <Button type="link" size="small" onClick={() => onTime(key)}>{time} ›</Button>
+        </div>
+        {(info || !cards.length) && <p className="rag-source">{info || '暂无命中商品'}</p>}
+        {cards.map((card, i) => <button key={card.id} className="rag-card" title={card.name + ' · 查看证据'}
+          onClick={() => select({method: key, card})}>
+          <b>{i + 1}</b><strong>{card.name}</strong>
+          <span>{card.metric}</span>
+        </button>)}
+      </section>)}
     </div>
-    <p className="rag-source">本地 BGE 按问题检索实体和关系。抽取结果仅供参考，需核对原文。</p>
-    {(!result.light || result.light.message) && <Alert type="info" showIcon
-      title={result.light?.message ?? '请重启管理后台以启用 LightRAG 对比。'} />}
-    {!!rows.length && <div className="rag-score">
-      <Tag color="cyan">召回 {rows.length} 款</Tag>
-      {result.graph?.rows ? `KG-RAG 召回 ${ranks.size} 款 · 共同命中 ${overlap} 款` : 'KG-RAG 暂无可比较的结果'}
-    </div>}
-    {rows.map((row, i) => <article key={row.id}>
-      <div className="rag-title"><b>{i + 1}</b>{row.name}
-        {result.graph?.rows && <Tag color={ranks.has(row.id) ? 'green' : 'default'}>
-          {ranks.has(row.id) ? 'KG-RAG #' + ranks.get(row.id) : '仅 LightRAG 命中'}
-        </Tag>}
-      </div>
-      <div className="rag-score">{row.edges.length ? '候选关系' : '命中实体片段，未召回同段关系'}</div>
-      {row.edges.map((edge, j) => <div className="rag-edge" key={j}>
-        {edge.source} → {edge.keywords} → {edge.target}
-      </div>)}
-      <details className="rag-declaration">
-        <summary>查看命中原文</summary>
-        <Source doc={row} />
-      </details>
-    </article>)}
-  </section>
+    <Drawer title={selected && methods[selected.method] + ' · ' + selected.card.name} size={680}
+      open={!!selected} onClose={() => select(undefined)}>
+      {selected?.card.detail}
+    </Drawer>
+  </>
 }
 
 type TrialProduct = {id: string; name: string; sku: string; model: string}
@@ -518,15 +524,10 @@ export function RagLab() {
     <div className="rag-meta">
       <Tag color="cyan">采集实验预览</Tag>
       {data && <span title={data.snapshot}>结果快照 {data.snapshot.slice(0, 10)} · {data.model}</span>}
-      <small>{!index?.count && "首次使用请先构建本地索引。"}排名不能证明兼容性或自动化支持。</small>
+      <small>{!index?.count && "首次使用请先构建本地索引。"}点击商品查看证据，排名不能证明兼容性。</small>
     </div>
     {searching && <Alert type="info" showIcon title="正在检索并核对证据…" />}
-    {data && <div className="rag-grid">
-      <GraphRanking result={data} onTime={() => timing.showLatest('graph')} />
-      <LightRanking result={data} onTime={() => timing.showLatest('light')} />
-      <Ranking sources={data.sources} onTime={() => timing.showLatest('vector')} rows={data.vector} hybrid={false} time={'向量检索 ' + data.vectorMs + ' ms'} />
-      <Ranking sources={data.sources} onTime={() => timing.showLatest('hybrid')} rows={data.hybrid} hybrid time={'复用向量，另耗 ' + data.extraMs + ' ms'} />
-    </div>}
+    {data && <Results result={data} onTime={timing.showLatest} />}
     <small>图谱支持精确型号、能力核验和关联扩展。在「原始证据」中展开能力查看各通道声明。向量与 BM25 各召回最多 50 个商品。Hybrid 将向量和 BM25 名次按 1 / (60 + 名次) 相加，箭头表示相对纯向量的排名变化。</small>
   </div>
 }
