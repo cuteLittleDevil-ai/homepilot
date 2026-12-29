@@ -40,3 +40,10 @@
 .graph-pair .panel > .relation-view { order: 0; }
 .graph-pair .panel > .relation-view + .compact-relations + .relation-view { order: 0; }
 .graph-pair .panel > .compact-relations + .relation-view { order: 0; }
+
+.graph-pair .light-entity-id { margin: 8px 0 12px; overflow-wrap:anywhere; word-break:break-word; line-height:1.5; }
+.graph-pair .light-entity-id small { display:block; margin-top:4px; color:#65788d; overflow-wrap:anywhere; }
+.graph-pair .light-explore .inspector details { min-width:0; }
+.graph-pair .light-explore .inspector summary { overflow-wrap:anywhere; }
+.graph-pair .light-explore .inspector { max-height:none; overflow:visible; }
+.graph-pair .light-explore .inspector pre { overflow-wrap:anywhere; white-space:pre-wrap; }

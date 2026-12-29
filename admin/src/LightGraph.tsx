@@ -63,7 +63,8 @@ function Neighborhood({ center, graph, expand }: { center: Entity; graph: View; 
           <Proof record={edge} sources={graph.sources} />
         </>}
         <details open={!edge}>
-          <summary>中心实体 · {center.id}</summary>
+          <summary>中心实体</summary>
+          <div className="light-entity-id">{center.id === defaultEntity ? <><b>{defaultDevice.name}</b><small>{defaultDevice.model} · {defaultDevice.sku}</small></> : center.id}</div>
           <Proof record={center} sources={graph.sources} />
         </details>
       </div>
