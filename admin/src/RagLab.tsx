@@ -521,7 +521,7 @@ export function RagLab() {
           title: example.query, width: 740, content: <ExampleGuide example={example} result={data} />,
         })}>解读示例</Button>}
         <div className="rag-tools">{timing.panel}
-          <Button size="small" onClick={() => setManage(true)}>索引管理</Button>
+          <Button size="small" onClick={() => setManage(true)}>索引与图谱管理</Button>
         </div>
       </div>
       {(job?.running || building || job?.error || status.error || progressError) &&
@@ -530,7 +530,7 @@ export function RagLab() {
           {building ? '正在构建本地索引' : job?.running ? `LightRAG 建图中 · ${job.done} / ${job.total} 款` : '查看索引异常'}
         </Button>}
     </div>
-    <Drawer title="索引管理" size={760} open={manage} onClose={() => setManage(false)}>
+    <Drawer title="索引与图谱管理" size={760} open={manage} onClose={() => setManage(false)}>
       <div className="rag-management">
         <div className="rag-index rag-meta">
           <b>检索索引</b>
