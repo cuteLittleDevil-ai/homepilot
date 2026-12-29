@@ -125,3 +125,14 @@
 .rag-matrix button[data-rank="2"] { background: #a6e1d8; color: #074d49; }
 .rag-matrix button[data-rank="3"] { background: #d9f2ed; color: #145d58; }
 .rag-matrix button:hover { outline: 2px solid #1a958a; }
+@media (min-width: 1021px) {
+  .rag-layout main { padding: 22px 3%; }
+  .rag-layout header { margin-bottom: 16px; }
+  .layout.rag-folded { grid-template-columns: 72px minmax(0, 1fr); }
+  .rag-folded aside { padding: 22px 10px; }
+  .rag-folded .brand { margin-inline: auto; }
+  .rag-folded nav a { justify-content: center; }
+  .rag-folded :is(.brand, nav a) > span:not(.anticon),
+  .rag-folded aside small, .rag-folded footer { display: none; }
+}
+@media (max-width: 1020px) { .rag-layout .rag-fold { display: none; } }

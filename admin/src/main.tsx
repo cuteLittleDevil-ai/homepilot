@@ -22,6 +22,8 @@ import {
   ExperimentOutlined,
   ReloadOutlined,
   HomeFilled,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
 } from '@ant-design/icons'
 import { useData, date, fmt } from './api'
 import './style.css'
@@ -179,6 +181,7 @@ const pages = [
   },
 ]
 function Shell() {
+  const [collapsed, setCollapsed] = useState(false)
   const [hash, setHash] = useState(location.hash)
   const [rev, refresh] = useState(0)
   useEffect(() => {
@@ -188,18 +191,18 @@ function Shell() {
   }, [])
   const page = hash === '#review' ? pages.find(p=>p.id==='devices')! : pages.find((p) => '#' + p.id === hash.split('?')[0]) || pages[0]
   return (
-    <div className="layout">
+    <div className={page.id === 'rag' ? 'layout rag-layout' + (collapsed ? ' rag-folded' : '') : 'layout'}>
       <aside>
         <div className="brand">
           <HomeFilled />
-          HomePilot
+          <span>HomePilot</span>
         </div>
         <small>数据管理</small>
         <nav>
           {pages.map((p) => (
-            <a key={p.id} href={'#' + p.id} className={p === page ? 'active' : ''}>
+            <a key={p.id} title={p.title} href={'#' + p.id} className={p === page ? 'active' : ''}>
               <p.icon />
-              {p.title}
+              <span>{p.title}</span>
             </a>
           ))}
         </nav>
@@ -213,9 +216,12 @@ function Shell() {
             <h1>{page.title}</h1>
             <small>{page.hint}</small>
           </div>
-          <Button icon={<ReloadOutlined />} onClick={() => refresh((v) => v + 1)}>
-            刷新
-          </Button>
+          <div className="rag-meta">
+            {page.id === 'rag' && <Button className="rag-fold" aria-expanded={!collapsed}
+              icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              onClick={() => setCollapsed(!collapsed)}>{collapsed ? '展开导航' : '收起导航'}</Button>}
+            <Button icon={<ReloadOutlined />} onClick={() => refresh((v) => v + 1)}>刷新</Button>
+          </div>
         </header>
         <div key={hash}>{page.view(rev)}</div>
       </main>
