@@ -6,7 +6,7 @@ import type {Item} from './MiShop'
 import {Mapping,rankMapping,type Suggestions} from './Mapping'
 import {api,useData} from './api'
 
-const protocols=['Wi-Fi','Wi-Fi 2.4 GHz','Wi-Fi 5 GHz','蓝牙','低功耗蓝牙（BLE）','蓝牙 Mesh','Zigbee','Thread','Matter','以太网','红外']
+export const protocols=['Wi-Fi','Wi-Fi 2.4 GHz','Wi-Fi 5 GHz','蓝牙','低功耗蓝牙（BLE）','蓝牙 Mesh','Zigbee','Thread','Matter','以太网','红外']
 const sourceRules=[{required:true,message:'请填写来源链接'},{pattern:/^https:\/\/[^\s/]+/i,message:'请填写 HTTPS 链接'}]
 
 type Existing={batch:string,goodsId:number,binding:Product}

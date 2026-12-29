@@ -3,9 +3,57 @@ package catalog
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestIsolatedCorrectDuplicateSKU(t *testing.T) {
+	if os.Getenv("HOMEPILOT_ISOLATED") != "1" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	t.Chdir("../..")
+	ctx := t.Context()
+	db, err := Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `insert into catalog.collection_items
+	 (batch_id,item_key,item_kind,payload,source_url,captured_at,review_status,content_hash)
+	 select 'mi-shop-'||id,'product','shop_product',jsonb_build_object('Confirmed',true,'Brand','test',
+	 'Name','test-'||id,'SKU',sku,'URL','https://example.org','Quote',jsonb_build_object('goodsId',id)),
+	 'https://example.org',now(),'approved','fixture'
+	 from (values(991001,'test-A'),(991002,'test-a'),(991003,'test-B')) as items(id,sku)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Plan(ctx, tx)
+	want := PublishConflict{"sku", "test-A", "mi-shop-991001", "test-991001"}
+	if err != nil || !p.Conflict || !slices.Contains(p.Conflicts, want) {
+		t.Fatalf("missing duplicate: %v %v", p.Conflicts, err)
+	}
+	d := ProductCorrection{GoodsID: 991001, Batch: want.Batch, Previous: want.Value, Note: "checked", SKU: "test-A"}
+	if err := CorrectProduct(ctx, tx, d); !errors.Is(err, ErrDecision) {
+		t.Fatalf("unchanged SKU: %v", err)
+	}
+	d.SKU = "test-B"
+	if err := CorrectProduct(ctx, tx, d); !errors.Is(err, ErrConflict) {
+		t.Fatalf("new conflict: %v", err)
+	}
+	d.SKU = "test-C"
+	if err := CorrectProduct(ctx, tx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := CorrectProduct(ctx, tx, d); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale correction: %v", err)
+	}
+}
 
 func TestPublishRequiresPreviewAndNote(t *testing.T) {
 	for _, in := range [][2]string{{"", "test"}, {strings.Repeat("a", 64), " "}, {strings.Repeat("b", 64), strings.Repeat("x", 901)}} {

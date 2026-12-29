@@ -14,6 +14,15 @@ func (s server) preview(c *gin.Context) {
 	}
 	c.JSON(200, p)
 }
+func (s server) correctProduct(c *gin.Context) {
+	var d catalog.ProductCorrection
+	if c.ShouldBindJSON(&d) != nil {
+		bad(c, "请检查修正资料")
+		return
+	}
+	reviewResult(c, catalog.CorrectProduct(c.Request.Context(), s.db, d), 1)
+}
+
 func (s server) publish(c *gin.Context) {
 	var d struct{ Token, Note string }
 	if c.ShouldBindJSON(&d) != nil {

@@ -1,12 +1,12 @@
 import {useState} from 'react'
-import {Alert,App,Button,Drawer,Input,Modal,Popconfirm,Select,Table,Tabs,Tag} from 'antd'
+import {Alert,App,Button,Checkbox,Drawer,Form,Input,Modal,Popconfirm,Select,Table,Tabs,Tag} from 'antd'
 import {SearchOutlined} from '@ant-design/icons'
 import {api,date,useData} from './api'
 import {categoryName} from './categories'
 import {Mapping,type Suggestions,type Suggestion} from './Mapping'
 import {useAssociations,type Link} from './Association'
 import {PriceHistory,type Product} from './Devices'
-import {Review} from './Review'
+import {Review,protocols} from './Review'
 import {hasClue,type Item,type Snapshot} from './MiShop'
 import './catalog.css'
 
@@ -61,13 +61,55 @@ function Actions({row,edit,done}:{row:Row,edit:()=>void,done:()=>void}){
  </>
 }
 
-function ProductDetail({row,edit,done,rev}:{row:Row,edit:()=>void,done:()=>void,rev:number}){
+function Correction({row,pages}:{row:Row,pages:Details['pages']}){
+ const {message}=App.useApp()
+ const [open,show]=useState(false),[busy,wait]=useState(false)
+ const [form]=Form.useForm()
+ const linked=row.evidence!==row.batch
+ const selected=Form.useWatch('protocols',form)
+ const save=async()=>{
+  const values=form.getFieldsValue()
+  wait(true)
+  try{
+   await api('preview/correct',{...values,goodsId:row.quote.goodsId,batch:row.evidence,model:row.link?.model,
+    previous:row.binding.SKU,sku:values.sku.trim(),protocolURL:values.protocols?.length?values.protocolURL:''})
+   message.success('已修正，正在重新检查发布预览')
+   location.hash='releases'
+  }catch(e){message.error((e as Error).message)}finally{wait(false)}
+ }
+ return <>
+  <Button type="primary" disabled={linked&&!row.link?.model} onClick={()=>show(true)}>修正发布资料</Button>
+  <Modal title={'修正发布资料 · '+row.quote.name} open={open} onCancel={()=>show(false)} onOk={()=>form.submit()}
+   confirmLoading={busy} okText="保存并重新检查" destroyOnHidden>
+   <Form layout="vertical" form={form} onFinish={save} clearOnDestroy>
+    <p>当前零售型号　<b>{row.binding.SKU}</b>　<a href={row.quote.url} target="_blank" rel="noreferrer">核对商城原页 ↗</a></p>
+    {pages?.filter(p=>p.position&&p.url.startsWith('https://')&&p.text.includes('产品型号')).map(p=>
+     <div key={p.position}><a href={p.url} target="_blank" rel="noreferrer">查看参数原图 {p.position} ↗</a>
+      <Button type="link" size="small" onClick={()=>form.setFieldsValue({protocolURL:p.url,note:'核对商城参数原图 '+p.position+' '+p.url})}>采用此图为依据</Button>
+     </div>)}
+    <Form.Item name="sku" label="正确的零售型号" rules={[{required:true,whitespace:true},{validator:(_,v)=>v?.trim().toLowerCase()===row.binding.SKU.toLowerCase()?Promise.reject('请输入不同的型号'):Promise.resolve()}]}><Input maxLength={180}/></Form.Item>
+    <Form.Item name="protocols" label="已核实协议"><Select mode="tags" allowClear options={protocols.map(value=>({value}))}/></Form.Item>
+    <Form.Item name="protocolURL" label="协议来源" rules={[{required:!!selected?.length,pattern:/^https:\/\/\S+$/,message:'请填写 HTTPS 来源链接'}]}><Input/></Form.Item>
+    <Form.Item name="note" label="核实依据" rules={[{required:true,whitespace:true}]}><Input placeholder="填写核实说明或参数图链接"/></Form.Item>
+    {linked&&<Form.Item name="unlink" valuePropName="checked" rules={[{validator:(_,v)=>v?Promise.resolve():Promise.reject('请先确认是否解除错误关联')}]}>
+     <Checkbox>确认解除错误关联 {row.link?.model}，以独立商品发布，暂不带入该规格的能力声明</Checkbox>
+    </Form.Item>}
+   </Form>
+  </Modal>
+ </>
+}
+
+function ProductDetail({row,edit,done,rev,conflict}:{row:Row,edit:()=>void,done:()=>void,rev:number,conflict?:URLSearchParams}){
  const p=row.quote
  const {data,error}=useData<Details>('directory/details/'+encodeURIComponent(row.batch)+'?model='+encodeURIComponent(row.link?.model||''),rev)
  const ocr=data?.pages?.filter(x=>x.position)||[]
  const protocols=row.binding.Protocols||[]
  const text=data?.pages?.find(x=>!x.position)?.text
+ const duplicate=conflict?.get('kind')==='sku'&&row.binding.SKU===conflict.get('value')
  return <>
+  {conflict&&<Alert type="warning" showIcon title={duplicate?'零售型号重复 · '+row.binding.SKU:'请核对发布证据与技术规格'}
+   description="请先核对商品规格和详情图原图，只修正错误的记录。"
+   action={duplicate&&row.quote.goodsId?<Correction row={row} pages={ocr}/>:undefined}/>}
   <div className="catalog-heading">
    {p.imageUrl&&<img src={p.imageUrl} alt="" referrerPolicy="no-referrer"/>}
    <div><h3>{p.name}</h3><b>{yuan(row.price)}</b>　<a href={p.url} target="_blank" rel="noreferrer">商品来源 ↗</a>
@@ -102,8 +144,10 @@ function ProductDetail({row,edit,done,rev}:{row:Row,edit:()=>void,done:()=>void,
 }
 
 export function Catalog({rev}:{rev:number}){
+ const params=new URLSearchParams(location.hash.split('?')[1])
+ const conflict=params.get('conflict')
  const [version,update]=useState(0),[q,search]=useState(()=>new URLSearchParams(location.hash.split('?')[1]).get('model')||''),[category,setCategory]=useState(''),[sale,setSale]=useState(''),[mode,setMode]=useState('')
- const [filter,setFilter]=useState<number>(0),[selected,show]=useState(''),[editing,edit]=useState('')
+ const [filter,setFilter]=useState<number>(0),[selected,show]=useState(conflict||''),[editing,edit]=useState('')
  const v=rev+version
  const {data,error}=useData<Goods[]>('directory',v)
  const links=useAssociations(v)
@@ -118,10 +162,13 @@ export function Catalog({rev}:{rev:number}){
  })
  const groups=[rows,rows.filter(r=>r.link),rows.filter(r=>!r.link),rows.filter(r=>r.issue)]
  const result=groups[filter].filter(r=>(!category||r.quote.category===category)&&(!sale||String(r.sale??'unknown')===sale)&&(!mode||linked(r)===mode)&&[r.quote.name,r.quote.goodsId,r.binding.SKU,r.link?.model].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
- const row=rows.find(x=>x.batch===selected),target=rows.find(x=>x.batch===editing)
+ const row=rows.find(x=>x.batch===selected||x.evidence===selected),target=rows.find(x=>x.batch===editing)
  function done(){show('');edit('');update(n=>n+1)}
  const failure=error||links.error||hints.error||snapshot.error
  return <div className="catalog">
+  {conflict&&<div className="toolbar"><Button href="#releases">返回发布管理</Button>
+   {data&&!rows.some(x=>x.batch===conflict||x.evidence===conflict)&&<span>目录中已找不到这条记录，请返回发布管理重新检查。</span>}
+  </div>}
   <div className="catalog-counts">{filters.map((label,i)=><button key={label} aria-pressed={filter===i} onClick={()=>{setFilter(i);setMode('');search('');setCategory('');setSale('')}}>{label}<strong>{groups[i].length}</strong></button>)}</div>
   <section className="panel">
    <div className="toolbar">
@@ -139,7 +186,10 @@ export function Catalog({rev}:{rev:number}){
     {title:'操作',width:246,render:(_,r)=><><Button type="link" size="small" onClick={()=>show(r.batch)}>详情</Button><Actions row={r} edit={()=>edit(r.batch)} done={done}/></>}
    ]}/>
   </section>
-  <Drawer title="商品详情" size={710} open={!!row} onClose={()=>show('')} destroyOnHidden>{row&&<ProductDetail key={row.batch} row={row} edit={()=>edit(row.batch)} done={done} rev={v}/>}</Drawer>
+  <Drawer title="商品详情" size={710} open={!!row} onClose={()=>show('')} destroyOnHidden
+   extra={conflict&&<Button href="#releases">返回发布管理</Button>}>
+   {row&&<ProductDetail key={row.batch} row={row} conflict={selected===conflict?params:undefined} edit={()=>edit(row.batch)} done={done} rev={v}/>}
+  </Drawer>
   {target&&<ModelPicker row={target} close={()=>edit('')} done={done}/>}
  </div>
 }

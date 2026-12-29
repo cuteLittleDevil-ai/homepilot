@@ -2,7 +2,9 @@ import {Alert,App,Button,Input,Modal,Spin,Table,Tag} from 'antd'
 import {useState} from 'react'
 import {api,date,useData} from './api'
 
-type Plan={Parent:number,Devices:number,Capabilities:number,Waiting:number,Token:string,Changed:boolean,Conflict:boolean}
+const reasons={sku:'零售型号重复',device:'技术规格重复',missing:'缺少已发布证据'}
+type Conflict={Kind:keyof typeof reasons,Value:string,Batch:string,Name:string}
+type Plan={Parent:number,Devices:number,Capabilities:number,Waiting:number,Token:string,Changed:boolean,Conflict:boolean,Conflicts:Conflict[]}
 type Version={release_id:number,parent_id:number|null,is_current:boolean,graph_status:string,published_at:string,devices:number,caps:number,note:string}
 const status:Record<string,string>={pending:'待同步',ready:'已同步',failed:'同步失败'}
 export function Releases({rev}:{rev:number}){
@@ -33,7 +35,14 @@ export function Releases({rev}:{rev:number}){
  <h3>发布预览 <small>当前版本　{p.Parent?'V'+p.Parent:'未发布'}</small></h3>
  <div className="toolbar"><b>完整快照</b><span>{p.Devices} 个商品</span><span>{p.Capabilities} 条能力</span><span>{p.Waiting} 个已审规格暂缓</span>
  <Button style={{marginLeft:'auto'}} type="primary" disabled={p.Conflict||!p.Changed||!p.Devices} onClick={()=>show(true)}>发布新版本</Button></div>
- <Alert type={p.Conflict?'warning':'info'} showIcon title={p.Conflict?'型号或映射存在冲突，或缺少已发布证据。请核对审核记录。':p.Changed?'包含已审核的商城商品与已映射的 MIoT 规格，技术声明随商品保留，不代表实际兼容。':'暂无可发布的变更。商品审核入库后即可发布，无需强制关联 MIoT。'}/>
+ {p.Conflict?<Alert type="warning" showIcon title="请核对冲突记录后再发布" description={
+  p.Conflicts?.length?p.Conflicts.map(({Kind,Value,Batch,Name})=>
+   <div className="release-conflict" key={JSON.stringify([Kind,Value,Batch])}>
+    <span>{reasons[Kind]} · <b>{Value}</b></span>
+    <span>{Name||Batch}</span>
+    <Button size="small" href={'#devices?'+new URLSearchParams({conflict:Batch,kind:Kind,value:Value})}>前往处理</Button>
+   </div>):<Button href="#devices">查看商品目录</Button>
+ }/>:<Alert type="info" showIcon title={p.Changed?'包含已审核的商城商品与已映射的 MIoT 规格，技术声明随商品保留，不代表实际兼容。':'暂无可发布的变更。商品审核入库后即可发布，无需强制关联 MIoT。'}/>}
  </section>
  <section className="panel" style={{marginTop:20}}><h3>版本记录</h3>
  <Table<Version> rowKey="release_id" dataSource={versions.data} scroll={{x:760}} columns={[

@@ -9,11 +9,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+type PublishConflict struct {
+	Kind, Value, Batch, Name string
+}
+
 type Preview struct {
 	Parent                              int64
 	Devices, Capabilities, Waiting      int
 	Token                               string
 	Changed, Conflict                   bool
+	Conflicts                           []PublishConflict
 	technical                           []Ref
 	miotDevices, shopDevices, priceRows int
 }
@@ -58,7 +63,23 @@ func Plan(ctx context.Context, db reader) (p Preview, err error) {
 		return p, err
 	}
 	err = db.QueryRow(ctx, eligible+`, current_version as (select coalesce(max(release_id),0) id from catalog.catalog_versions where is_current),
- previous as (select batch_id,item_key from catalog.evidence where release_id=(select id from current_version))
+ previous as (select batch_id,item_key from catalog.evidence where release_id=(select id from current_version)),
+ products as (
+   select batch_id,payload->>'Name' as name,lower(payload->>'Brand') as brand,payload->>'SKU' as sku
+   from facts where item_kind in ('binding','shop_product')
+ ), conflicts as (
+   select 'sku' as kind,sku as value,batch_id,name from (
+     select *,count(*) over(partition by brand,lower(sku)) as copies from products where sku<>''
+   ) s where copies>1
+   union all
+   select 'device',d.item_key,d.batch_id,p.name from (
+     select batch_id,item_key,count(*) over(partition by item_key) as copies from facts where item_kind='device'
+   ) d left join products p using(batch_id) where d.copies>1
+   union all
+   select 'missing',m.item_key,m.batch_id,p.name from (
+     select * from previous except select batch_id,item_key from facts
+   ) m left join products p using(batch_id)
+ )
  select (select id from current_version),
  count(*) filter(where item_kind in ('device','shop_product')),
  count(*) filter(where item_kind='device'),
@@ -68,10 +89,10 @@ func Plan(ctx context.Context, db reader) (p Preview, err error) {
  (select count(*) from catalog.collection_items where item_kind='device' and review_status='approved')-count(*) filter(where item_kind='device'),
  encode(sha256(convert_to(coalesce(string_agg(to_jsonb(f)::text,'|' order by batch_id,item_key),'') || '/' || (select id from current_version),'UTF8')),'hex'),
  exists(select batch_id,item_key from facts except select * from previous),
- exists(select * from previous except select batch_id,item_key from facts)
- or exists(select 1 from facts where item_kind in ('binding','shop_product') and coalesce(payload->>'SKU','')<>'' group by lower(payload->>'Brand'),lower(payload->>'SKU') having count(*)>1)
- or exists(select 1 from facts where item_kind='device' group by item_key having count(*)>1)
- from facts f`, p.technical).Scan(&p.Parent, &p.Devices, &p.miotDevices, &p.shopDevices, &p.priceRows, &p.Capabilities, &p.Waiting, &p.Token, &p.Changed, &p.Conflict)
+ (select coalesce(json_agg(json_build_object('Kind',kind,'Value',value,'Batch',batch_id,'Name',name)
+   order by kind,lower(value),batch_id),'[]') from conflicts)
+ from facts f`, p.technical).Scan(&p.Parent, &p.Devices, &p.miotDevices, &p.shopDevices, &p.priceRows, &p.Capabilities, &p.Waiting, &p.Token, &p.Changed, &p.Conflicts)
+	p.Conflict = len(p.Conflicts) > 0
 	return
 }
 
