@@ -30,8 +30,8 @@ type GraphHit = {
   edges: { capability: string; key: string; url: string; source?: { key: string; url: string } }[]
 }
 type Result = TimedResult & {
-  sources?:Record<string,{model:string,association?:{mode:string,source?:string,pending:boolean}}>
-  light?: { message?: string; rows?: (Evidence & {edges: {source: string; target: string; keywords: string}[]})[] }
+  sources?:Record<string,{model:string,sku?:string,association?:{mode:string,source?:string,pending:boolean}}>
+  light?: { message?: string; rows?: (Evidence & {model?: string; edges: {source: string; target: string; keywords: string}[]})[] }
   graph: { model?: string; message?: string; version?: string; rows?: GraphHit[] }
   capabilities: string[]
   count: number; chunks: number
@@ -212,7 +212,7 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
 const methods = {vector: 'Vector', hybrid: 'Hybrid', graph: 'KG-RAG', light: 'LightRAG'}
 type Method = keyof typeof methods
 const methodKeys = Object.keys(methods) as Method[]
-type Card = {id: string; name: string; metric: string; detail: React.ReactNode}
+type Card = {id: string; name: string; models: string; metric: string; detail: React.ReactNode}
 type Column = {key: Method; caption: string; time: string; info?: string; cards: Card[]}
 
 function resultColumns(result: Result): Column[] {
@@ -221,11 +221,19 @@ function resultColumns(result: Result): Column[] {
   const semantic = light?.rows ?? []
   const ranks = new Map(kg.map((row, i) => [row.id, i + 1]))
   const overlap = semantic.filter(row => ranks.has(row.id)).length
+  function models(row: {id: string; sku?: string; model?: string}) {
+    const source = result.sources?.[row.id]
+    const sku = source?.sku || row.sku
+    const model = source?.model || row.model
+    // The catalog uses a numeric goods ID when no MIoT model is linked.
+    const miot = model && !/^\d+$/.test(model) && model !== sku ? model : undefined
+    return [sku, miot].filter(Boolean).join(' · ') || '未知'
+  }
   const ranked = (hits: Hit[], hybrid: boolean) => hits.map((hit, i) => {
     const change = hit.vectorRank == null ? 0 : hit.vectorRank - i - 1
     const movement = !change ? '' : (change > 0 ? ' · ↑' : ' · ↓') + Math.abs(change)
     return {
-      id: hit.doc.id, name: hit.doc.name,
+      id: hit.doc.id, name: hit.doc.name, models: models(hit.doc),
       metric: hybrid ? 'RRF ' + hit.rrf.toFixed(5) + movement : '余弦 ' + (hit.similarity?.toFixed(4) ?? '未知'),
       detail: <ScoreDetails hit={hit} hybrid={hybrid} sources={result.sources} />,
     }
@@ -238,7 +246,7 @@ function resultColumns(result: Result): Column[] {
       time: graphTrace?.status === 'skipped' ? '跳过查询' : (timing.graphMs ?? 0).toFixed(1) + ' ms',
       info: graph ? graph.message : '请重启管理后台以启用 KG-RAG。',
       cards: kg.map(row => ({
-        id: row.id, name: row.name,
+        id: row.id, name: row.name, models: models(row),
         metric: row.edges.length + ' 条声明 · ' + (row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'),
         detail: <>
           <p className="rag-source">{graph.model} {result.capabilities.map(capabilityName).join('、')} · 能力声明仅证明接口存在，设备兼容性未知。</p>
@@ -250,7 +258,7 @@ function resultColumns(result: Result): Column[] {
       key: 'light', caption: '语义图谱', time: '含启动 ' + (timing.lightMs ?? 0).toFixed(1) + ' ms',
       info: light ? light.message : '请重启管理后台以启用 LightRAG 对比。',
       cards: semantic.map(row => ({
-        id: row.id, name: row.name,
+        id: row.id, name: row.name, models: models(row),
         metric: (row.edges.length ? row.edges.length + ' 条候选关系' : '实体片段') +
           (ranks.has(row.id) ? ' · KG #' + ranks.get(row.id) : kg.length ? ' · KG 未命中' : ''),
         detail: <>
@@ -327,6 +335,7 @@ function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Re
           title={card.name + ' · 查看证据'}
           onClick={() => select({method: key, card})}>
           <b>{i + 1}</b><strong>{card.name}</strong>
+          <span className="rag-model">型号 {card.models}</span>
           <span>{card.metric}</span>
         </button>)}
       </section>)}

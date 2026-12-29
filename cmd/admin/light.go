@@ -112,6 +112,8 @@ func runLight(cmd *exec.Cmd, update func(lightEvent)) error {
 }
 
 type lightHit struct {
+	SKU   string `json:"sku"`
+	Model string `json:"model"`
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	URL   string `json:"url"`
@@ -176,6 +178,8 @@ func matchLight(hits []lightHit, products []ragProduct, versions, current map[st
 			return false
 		}
 		hits[i].Name = p.Name
+		hits[i].SKU = p.SKU
+		hits[i].Model = p.Model
 		hits[i].URL = p.URL
 		delete(byID, h.ID)
 	}

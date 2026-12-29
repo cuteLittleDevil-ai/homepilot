@@ -311,6 +311,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 		}
 		var rows []struct {
 			ID          string
+			SKU         string
 			Model       string
 			Association json.RawMessage
 		}
@@ -320,7 +321,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 		}
 		sources := map[string]any{}
 		for _, row := range rows {
-			sources[row.ID] = gin.H{"model": row.Model, "association": row.Association}
+			sources[row.ID] = gin.H{"sku": row.SKU, "model": row.Model, "association": row.Association}
 		}
 		response["sources"], _ = json.Marshal(sources)
 		sqlTime = time.Since(sqlStart)

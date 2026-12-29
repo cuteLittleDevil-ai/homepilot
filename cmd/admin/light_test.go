@@ -42,10 +42,10 @@ func TestRAGLightProgress(t *testing.T) {
 }
 
 func TestRAGLightEvidence(t *testing.T) {
-	rows := []ragProduct{{ID: "a", Name: "开关"}}
+	rows := []ragProduct{{ID: "a", Name: "开关", SKU: "XMQBKG05LM", Model: "xiaomi.switch.pro2"}}
 	versions := map[string]string{"a": "v1"}
-	hits := []lightHit{{ID: "a"}}
-	if !matchLight(hits, rows, versions, versions) || hits[0].Name != "开关" {
+	hits := []lightHit{{ID: "a", SKU: "wrong", Model: "wrong"}}
+	if !matchLight(hits, rows, versions, versions) || hits[0].Name != "开关" || hits[0].SKU != rows[0].SKU || hits[0].Model != rows[0].Model {
 		t.Fatal("missing verified product")
 	}
 	if matchLight(hits, rows, versions, map[string]string{"a": "v2"}) || matchLight(hits, nil, versions, versions) || matchLight(append(hits, hits...), rows, versions, versions) {
