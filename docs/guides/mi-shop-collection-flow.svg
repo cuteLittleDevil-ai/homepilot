@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1120" viewBox="0 0 1500 1120" role="img" aria-labelledby="title desc">
+<title id="title">小米商城采集流程</title><desc id="desc">展示手动或定时采集、OCR、快照保存、数据库同步、自动入库与型号关联、RAG 更新和独立发布流程。</desc>
+<defs>
+ <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#59718f"/></marker>
+ <style>
+ .bg{fill:#f4f7fb}.card{fill:#fff;stroke:#d8e2ef;stroke-width:2}.blue{fill:#eaf2ff;stroke:#80a9e8;stroke-width:2}.teal{fill:#e9fbf7;stroke:#72cdb8;stroke-width:2}.amber{fill:#fff7e5;stroke:#e8be60;stroke-width:2}.red{fill:#fff0ef;stroke:#e5958e;stroke-width:2}.purple{fill:#f3efff;stroke:#b4a1e8;stroke-width:2}.line{fill:none;stroke:#59718f;stroke-width:3;marker-end:url(#arrow)}.dash{fill:none;stroke:#8a79bc;stroke-width:3;stroke-dasharray:9 8;marker-end:url(#arrow)}.h{font:700 24px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;fill:#172b4d}.t{font:500 18px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;fill:#29415f}.s{font:500 15px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;fill:#526984}.title{font:700 34px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;fill:#102746}.sub{font:500 17px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;fill:#536b88}.label{font:700 16px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;fill:#586c86}
+ </style>
+</defs>
+<rect class="bg" width="1500" height="1120" rx="24"/>
+<text x="64" y="68" class="title">小米商城采集流程</text><text x="64" y="101" class="sub">从商城公开数据到本地目录与检索索引，正式发布仍需单独核验</text>
+<!-- triggers -->
+<rect x="70" y="145" width="360" height="100" rx="18" class="blue"/><text x="98" y="184" class="h">手动采集</text><text x="98" y="216" class="t">make collect-mi</text>
+<rect x="570" y="145" width="360" height="100" rx="18" class="blue"/><text x="598" y="184" class="h">后台每日任务</text><text x="598" y="216" class="t">默认关闭，可设时间、关键词和 OCR</text>
+<path class="line" d="M430 195H505V285H570"/><path class="line" d="M750 245V285"/>
+<rect x="570" y="285" width="360" height="112" rx="18" class="card"/><text x="598" y="327" class="h">mi-shop 采集商城</text><text x="598" y="360" class="t">搜索商品页，展开款式并按 goods_id 去重</text>
+<path class="line" d="M750 397V438"/>
+<rect x="570" y="438" width="360" height="116" rx="18" class="teal"/><text x="598" y="480" class="h">整理采集资料</text><text x="598" y="513" class="t">价格、SKU、描述、来源、商品详情摘要</text>
+<rect x="1030" y="438" width="360" height="116" rx="18" class="amber"/><text x="1058" y="480" class="h">可选：详情图 OCR</text><text x="1058" y="513" class="t">按图片顺序保存全文、图片来源与摘要</text>
+<path class="line" d="M930 496H1028"/><path class="line" d="M1210 554V600H930"/><path class="line" d="M750 554V600"/>
+<rect x="570" y="600" width="360" height="120" rx="18" class="teal"/><text x="598" y="644" class="h">保存本地快照</text><text x="598" y="678" class="t">raw/ 原始详情，snapshot.json 原子替换</text>
+<rect x="70" y="600" width="360" height="120" rx="18" class="red"/><text x="98" y="644" class="h">采集失败</text><text x="98" y="678" class="t">旧快照保留，可排查后重试</text>
+<path class="line" d="M570 660H432"/><text x="450" y="642" class="s">无结果、限流、解析失败、全无报价</text>
+<path class="line" d="M750 720V766"/>
+<rect x="570" y="766" width="360" height="116" rx="18" class="blue"/><text x="598" y="808" class="h">同步 PostgreSQL 采集区</text><text x="598" y="841" class="t">后台任务或默认目录 shop-sync</text>
+<path class="line" d="M570 824H500V934H430"/><path class="line" d="M750 882V934"/><path class="line" d="M930 824H1000V934H1070"/>
+<rect x="70" y="934" width="360" height="116" rx="18" class="teal"/><text x="98" y="976" class="h">自动入库与价格记录</text><text x="98" y="1009" class="t">新商品待核实；异常报价单独标记</text>
+<rect x="570" y="934" width="360" height="116" rx="18" class="teal"/><text x="598" y="976" class="h">自动匹配唯一 MIoT 型号</text><text x="598" y="1009" class="t">人工关联优先；解除后不自动绑回</text>
+<rect x="1070" y="934" width="360" height="116" rx="18" class="purple"/><text x="1098" y="976" class="h">RAG 索引增量更新</text><text x="1098" y="1009" class="t">Outbox 通知后台 Worker</text>
+<path class="dash" d="M930 992H1010V890H1280V934"/>
+<rect x="1070" y="766" width="360" height="116" rx="18" class="card"/><text x="1098" y="808" class="h">商品目录与正式发布</text><text x="1098" y="841" class="t">人工核实、改关联；发布单独操作</text>
+<path class="line" d="M750 934V902H1070V824"/>
+<text x="70" y="1090" class="label">自动采集与检索不会自动确认商品资料、设备能力或兼容性。</text>
+</svg>
