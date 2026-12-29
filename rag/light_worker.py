@@ -2,7 +2,9 @@
 import asyncio
 import json
 import logging
+import shutil
 import sys
+import tempfile
 from time import monotonic
 from pathlib import Path
 
@@ -13,7 +15,8 @@ from lightrag.constants import GRAPH_FIELD_SEP
 from lightrag.utils import EmbeddingFunc, Tokenizer
 from openai import AsyncOpenAI
 
-from compare import MODEL, chunks
+from compare import MODEL
+from light_delta import ROOT, SIZE, OVERLAP, content, plan
 
 LLM = "deepseek-flash"
 
@@ -30,7 +33,7 @@ class Characters:
 def graph_store(directory, llm, embed):
     return LightRAG(
         working_dir=str(directory), tokenizer=Tokenizer("characters", Characters()),
-        chunk_token_size=460, chunk_overlap_token_size=40,
+        chunk_token_size=SIZE, chunk_overlap_token_size=OVERLAP,
         llm_model_func=llm, llm_model_name=LLM, llm_model_max_async=2,
         entity_extract_max_gleaning=0, addon_params={"language": "Chinese"},
         embedding_func=EmbeddingFunc(embedding_dim=512, max_token_size=512,
@@ -75,7 +78,7 @@ async def search(directory, question, limit, encode):
         await rag.finalize_storages()
 
 
-async def build(products, directory, complete, encode, report, trial=False):
+async def build(products, directory, complete, encode, report, trial=False, changes=None):
     details = []
     done = calls = reused = vectors = 0
 
@@ -118,6 +121,15 @@ async def build(products, directory, complete, encode, report, trial=False):
     rag = graph_store(directory, llm, embed)
     await rag.initialize_storages()
     try:
+        changed = set()
+        if changes is not None:
+            for item in changes:
+                changed.add(item["id"])
+                if item["kind"] != "新增":
+                    step("remove")
+                    result = await rag.adelete_by_doc_id(item["id"])
+                    if result.status != "success":
+                        raise RuntimeError("document removal failed")
         for product in products:
             if trial:
                 started = monotonic()
@@ -126,10 +138,11 @@ async def build(products, directory, complete, encode, report, trial=False):
             doc_id = product["id"]
             status = await rag.doc_status.get_by_id(doc_id)
             was_processed = bool(status and status["status"] == "processed")
+            if changes is not None and was_processed != (doc_id not in changed):
+                raise RuntimeError("unexpected document state")
             if not was_processed:
                 step("insert")
-                content = "\n".join(doc["text"] for doc in chunks([product]))
-                await rag.ainsert(content, ids=[doc_id], file_paths=[doc_id])
+                await rag.ainsert(content(product), ids=[doc_id], file_paths=[doc_id])
                 status = await rag.doc_status.get_by_id(doc_id)
                 if not status or status["status"] != "processed":
                     raise RuntimeError("document failed")
@@ -141,13 +154,39 @@ async def build(products, directory, complete, encode, report, trial=False):
             done += 1
             step("save")
         graph = rag.chunk_entity_relation_graph
-        nodes = len(await graph.get_all_nodes())
-        edges = len(await graph.get_all_edges())
+        entities = await graph.get_all_nodes()
+        relations = await graph.get_all_edges()
+        nodes, edges = len(entities), len(relations)
         if not nodes:
             raise RuntimeError("empty graph")
     finally:
         await rag.finalize_storages()
+    if changes is not None:
+        docs = json.loads((directory / "kv_store_doc_status.json").read_text())
+        fragments = json.loads((directory / "kv_store_text_chunks.json").read_text())
+        if docs.keys() != {p["id"] for p in products} or any(
+                part["full_doc_id"] not in docs or part["file_path"] != part["full_doc_id"]
+                for part in fragments.values()):
+            raise RuntimeError("stale document")
+        if any(key not in fragments for row in entities + relations
+               for key in row["source_id"].split(GRAPH_FIELD_SEP) if key):
+            raise RuntimeError("stale graph evidence")
     step("complete", nodes=nodes, edges=edges)
+
+
+async def incremental(request, complete, encode, report, root=ROOT):
+    products, versions = request["products"], request["versions"]
+    preview = plan(products, versions, root)
+    if preview.get("base") != request["base"] or preview.get("snapshot") != request["snapshot"]:
+        raise ValueError("snapshot changed")
+    # Never point the SDK at the original graph for a write. Publish by rename
+    # only after all graph, vector and evidence files have been finalized.
+    with tempfile.TemporaryDirectory(dir=root, prefix=".increment-") as staging:
+        directory = Path(staging) / "graph"
+        shutil.copytree(root / preview["base"], directory)
+        await build(products, directory, complete, encode, report, changes=preview["changes"])
+        (directory / "versions.json").write_text(json.dumps(versions))
+        directory.rename(root / preview["snapshot"])
 
 
 async def main():
@@ -183,8 +222,13 @@ async def main():
                     raise ValueError("incomplete response")
                 return choice.message.content
 
-            await build(request["products"], directory, complete, encode,
-                        lambda event: print("progress " + json.dumps(event), flush=True), trial=trial)
+            def report(event):
+                print("progress " + json.dumps(event), flush=True)
+
+            if request.get("base"):
+                await incremental(request, complete, encode, report)
+                return
+            await build(request["products"], directory, complete, encode, report, trial=trial)
 
 
         # Only fully persisted builds are eligible for comparison.

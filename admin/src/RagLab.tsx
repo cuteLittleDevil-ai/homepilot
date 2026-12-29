@@ -356,12 +356,13 @@ function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Re
 type TrialProduct = {id: string; name: string; sku: string; model: string}
 type LightJob = {
   trial?: boolean
+  base?: string
   details?: {name: string; chunks: number; extract: number; summary: number; ms: number; reused: boolean}[]
   phase: string; snapshot: string; running: boolean; error?: string
   total: number; done: number; reused: number; vectors: number; calls: number; nodes: number; edges: number
 }
 const phases: Record<string, string> = {
-  prepare: '准备独立图谱', insert: '商品分段', extract: 'DeepSeek 抽取', summary: 'DeepSeek 合并摘要',
+  prepare: '准备独立图谱', remove: '移除过期证据', insert: '商品分段', extract: 'DeepSeek 抽取', summary: 'DeepSeek 合并摘要',
   embed: '本地 BGE 向量化', save: '保存商品图谱', complete: '图谱已保存',
 }
 
@@ -369,7 +370,7 @@ function LightProgress({job}: {job: LightJob}) {
   const complete = !job.running && !job.error && job.phase === 'complete'
   return <section className="rag-panel" aria-live="polite">
     <div className="rag-heading">
-      <h3>LightRAG · {job.trial ? '10 款试跑' : '全量建图'}</h3>
+      <h3>LightRAG · {job.trial ? '10 款试跑' : job.base ? '增量更新' : '全量建图'}</h3>
       <Tag color={job.error ? 'error' : complete ? 'success' : 'processing'}>
         {job.error ? '失败 · ' : ''}{phases[job.phase]}
       </Tag>
@@ -403,6 +404,52 @@ function LightProgress({job}: {job: LightJob}) {
     </>}
     {job.error && <Alert showIcon type="error" title={job.error} />}
   </section>
+}
+
+type DeltaPlan = {message: string} | {
+  base: string; snapshot: string; signature: string; reused: number; total: number; estimate: number
+  changes: {id: string; kind: string; name: string; chunks: number}[]
+}
+
+function DeltaPreview({close, started, light, setLight}: {
+  close: () => void; started: (job: LightJob) => void; light: boolean; setLight: (value: boolean) => void
+}) {
+  const path = 'rag/light/incremental'
+  const {data, error} = useData<DeltaPlan>(path)
+  const plan = data && 'signature' in data ? data : undefined
+  const [sending, setSending] = useState(false)
+  const [failure, setFailure] = useState('')
+  async function submit() {
+    if (!light || sending || !plan || failure) return
+    setSending(true)
+    try {
+      started(await api<LightJob>(path, {signature: plan.signature}))
+    } catch (e) {
+      setFailure((e as Error).message)
+      setSending(false)
+    }
+  }
+  return <Modal open title="LightRAG 增量构建预览" width={650} onCancel={close} onOk={submit}
+    okText="确认付费并增量构建" cancelText="关闭" confirmLoading={sending} closable={!sending}
+    cancelButtonProps={{disabled: sending}} okButtonProps={{disabled: !plan || !light || !!failure}}>
+    {!data && !error && <p>正在比对商品和已完成的本地图谱…</p>}
+    {data && 'message' in data && <Alert type="info" showIcon title={data.message}/>}
+    {plan && <>
+      <p>快照 {plan.base.slice(0,10)} → {plan.snapshot.slice(0,10)}</p>
+      <p>共 {plan.total} 款，复用 <b>{plan.reused}</b> 款，待抽取 <b>{plan.total-plan.reused}</b> 款。</p>
+      <div style={{maxHeight: '32vh', overflow: 'auto'}}>
+        {plan.changes.map(item => <div key={item.id} style={{padding:'8px 0', borderTop:'1px solid #e7edf3', overflowWrap:'anywhere'}}>
+          <Tag color={item.kind === '移除' ? 'orange' : 'cyan'}>{item.kind}</Tag>
+          {item.name}{item.chunks > 0 && <small> · 约 {item.chunks} 个分片</small>}
+        </div>)}
+      </div>
+      <p>换绑或解除绑定可能同时移除旧文档、新增商城文档。旧图谱会保留。</p>
+      <Alert type="warning" showIcon title={`预计抽取约 ${plan.estimate} 个分片，按用量计费`}
+        description="变更商品的名称、型号、规格、商城文本（含 OCR）及相关共享实体摘要可能发送给 DeepSeek。缓存可减少请求，合并摘要可能额外计费。"/>
+      <p><Switch aria-label="允许增量抽取" checked={light} onChange={setLight} disabled={sending}/>　DeepSeek 抽取</p>
+    </>}
+    {(failure || error) && <Alert type="error" showIcon title={failure || error}/>}
+  </Modal>
 }
 
 function TrialPicker({close, started}: {close: () => void; started: (job: LightJob) => void}) {
@@ -458,6 +505,7 @@ export function RagLab() {
   const [manage, setManage] = useState(false)
   const [light, setLight] = useState(false)
   const [picking, setPicking] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
   const [job, setJob] = useState<LightJob>()
   const [progressError, setProgressError] = useState(false)
   useEffect(() => {
@@ -478,7 +526,7 @@ export function RagLab() {
     }
     if (!building) void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [building, picking])
+  }, [building, picking, previewing])
   const busy = searching || building
   function confirmBuild() {
     modal.confirm({
@@ -587,11 +635,13 @@ export function RagLab() {
           <b>LightRAG 语义图谱</b>
           <Switch aria-label="DeepSeek 抽取" checked={light} onChange={setLight} disabled={busy || job?.running} />
           <span>DeepSeek 抽取</span>
-          <Button type="primary" size="small" disabled={busy || !light || job?.running}
+          <Button type="primary" size="small" disabled={busy || job?.running}
+            onClick={() => setPreviewing(true)}>增量构建 LightRAG</Button>
+          <Button size="small" disabled={busy || !light || job?.running}
             onClick={() => setPicking(true)}>选 10 款试跑</Button>
           <Button size="small" loading={buildMode === 'light'}
             disabled={busy || !light || job?.running} onClick={confirmBuild}>全量构建 LightRAG</Button>
-          <span>{job?.running ? '正在建图' : light ? '试跑和全量建图均按用量计费。' : '打开开关后可手动建图，按用量计费。'}「开始对比」仅在本地查询。</span>
+          <span>{job?.running ? '正在建图' : '增量预览免费，确认抽取后按用量计费。'}「开始对比」仅在本地查询。</span>
         </div>
         {buildMode === 'light' && <Alert type="info" showIcon title="正在构建本地索引，完成后启动 LightRAG 建图…" />}
         {!building && job?.total ? <LightProgress job={job} /> : null}
@@ -600,6 +650,12 @@ export function RagLab() {
         {error && <Alert type="error" showIcon title={error} />}
       </div>
     </Drawer>
+    {previewing && <DeltaPreview light={light} setLight={setLight} close={() => setPreviewing(false)} started={current => {
+      setPreviewing(false)
+      setJob(current)
+      setError('')
+      setNotice('')
+    }} />}
     {picking && <TrialPicker close={() => setPicking(false)} started={current => {
       setPicking(false)
       setJob(current)

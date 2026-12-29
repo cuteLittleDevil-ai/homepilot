@@ -335,7 +335,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 			c.JSON(502, gin.H{"error": "快照标识无效，未启动 LightRAG"})
 			return
 		}
-		startLight(snapshot, products, versions, false)
+		startLight(snapshot, products, versions, false, "")
 		response["light"], _ = json.Marshal(lightState())
 	}
 	response["timing"], _ = json.Marshal(gin.H{

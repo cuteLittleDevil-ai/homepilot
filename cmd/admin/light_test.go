@@ -15,6 +15,16 @@ func TestRAGLightBuildGuard(t *testing.T) {
 	lightJob.status = lightStatus{Running: true}
 	lightJob.Unlock()
 	defer func() { lightJob.Lock(); lightJob.status = previous; lightJob.Unlock() }()
+	for body, want := range map[string]int{`{}`: 400, `{"signature":"bad"}`: 400, `{"signature":"` + strings.Repeat("a", 64) + `"}`: 409} {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8090/api/rag/light/incremental", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-HomePilot", "admin")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("incremental guard: %d, want %d", w.Code, want)
+		}
+	}
 	for body, want := range map[string]int{`{"light":true}`: 409, `{"light":"true"}`: 400} {
 		r := httptest.NewRequest("POST", "http://127.0.0.1:8090/api/rag/index", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")

@@ -40,6 +40,7 @@ type lightEvent struct {
 
 type lightStatus struct {
 	lightEvent
+	Base     string `json:"base,omitempty"`
 	Trial    bool   `json:"trial"`
 	Snapshot string `json:"snapshot"`
 	Total    int    `json:"total"`
@@ -60,14 +61,14 @@ func lightState() lightStatus {
 
 func lightProgress(c *gin.Context) { c.JSON(http.StatusOK, lightState()) }
 
-// Both build routes hold ragSlot through launch. The worker owns a copy of the same
+// All build routes hold ragSlot through launch. The worker owns a copy of the same
 // dataset and outlives the HTTP request, without holding the SQL transaction.
-func startLight(snapshot string, products, versions json.RawMessage, trial bool) {
+func startLight(snapshot string, products, versions json.RawMessage, trial bool, base string) {
 	var rows []json.RawMessage
 	json.Unmarshal(products, &rows)
-	input, _ := json.Marshal(gin.H{"snapshot": snapshot, "products": products, "versions": versions, "trial": trial})
+	input, _ := json.Marshal(gin.H{"snapshot": snapshot, "products": products, "versions": versions, "trial": trial, "base": base})
 	lightJob.Lock()
-	lightJob.status = lightStatus{lightEvent: lightEvent{Phase: "prepare"}, Trial: trial, Snapshot: snapshot, Total: len(rows), Running: true}
+	lightJob.status = lightStatus{lightEvent: lightEvent{Phase: "prepare"}, Base: base, Trial: trial, Snapshot: snapshot, Total: len(rows), Running: true}
 	lightJob.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
@@ -84,6 +85,9 @@ func startLight(snapshot string, products, versions json.RawMessage, trial bool)
 		s.Running = false
 		if err != nil || s.Phase != "complete" || s.Done != s.Total {
 			s.Error = "建图未完成，请检查本地 BGE、LightRAG 环境与 DeepSeek 服务。已完成的商品可在同一快照重试时复用。"
+			if base != "" {
+				s.Error = "增量更新失败，原图谱已保留。请检查缓存、BGE 和 DeepSeek 服务后重新预览。重试可能产生费用。"
+			}
 		}
 	}()
 }
@@ -136,7 +140,7 @@ func (s server) compareLight(ctx context.Context, snapshot, query string, limit 
 	}
 	raw, err := os.ReadFile(".rag/light/" + snapshot + "/versions.json")
 	if os.IsNotExist(err) {
-		return gin.H{"message": "此快照尚未完成建图。打开 DeepSeek 抽取开关，点击「构建 LightRAG」。"}
+		return gin.H{"message": "此快照尚未完成建图。可在「索引与图谱管理」预览增量构建，首次建图请选择全量构建。"}
 	}
 	var versions map[string]string
 	if err != nil || json.Unmarshal(raw, &versions) != nil || len(versions) == 0 {
@@ -271,6 +275,72 @@ func (s server) lightTrial(c *gin.Context) {
 		}
 	}
 	snapshot := fmt.Sprintf("%x", sha256.Sum256(versions))
-	startLight(snapshot, products, versions, true)
+	startLight(snapshot, products, versions, true, "")
+	c.JSON(202, lightState())
+}
+
+// Recompute the preview on confirmation so a new review cannot silently
+// increase the set of products sent for extraction.
+func (s server) lightIncremental(c *gin.Context) {
+	var req struct{ Signature string }
+	start := c.Request.Method == http.MethodPost
+	if start && (c.ShouldBindJSON(&req) != nil || !lightSnapshot.MatchString(req.Signature)) {
+		bad(c, "请先预览增量更新")
+		return
+	}
+	select {
+	case ragSlot <- struct{}{}:
+		defer func() { <-ragSlot }()
+	default:
+		c.JSON(429, gin.H{"error": "索引服务忙，请稍后重试"})
+		return
+	}
+	if start && !lightReady(c) {
+		return
+	}
+	ctx := c.Request.Context()
+	products, versions, err := readDataset(ctx, s.db, nil)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	input, _ := json.Marshal(gin.H{"products": products, "versions": versions})
+	cmd := exec.CommandContext(ctx, ".rag/venv/bin/python", "-B", "rag/light_delta.py")
+	cmd.Stdin = bytes.NewReader(input)
+	raw, err := cmd.Output()
+	var plan struct{ Snapshot, Base, Signature, Message string }
+	if err != nil || json.Unmarshal(raw, &plan) != nil {
+		c.JSON(503, gin.H{"error": "无法读取图谱差异，请检查本地 LightRAG 环境"})
+		return
+	}
+	if plan.Message != "" {
+		if start {
+			c.JSON(409, gin.H{"error": plan.Message})
+		} else {
+			c.JSON(200, gin.H{"message": plan.Message})
+		}
+		return
+	}
+	if !lightSnapshot.MatchString(plan.Base) || !lightSnapshot.MatchString(plan.Snapshot) || (start && plan.Signature != req.Signature) {
+		c.JSON(409, gin.H{"error": "快照或商品已变化，请重新预览"})
+		return
+	}
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, ragURL+"/index", nil)
+	resp, err := ragHTTP.Do(request)
+	if err != nil {
+		c.JSON(503, gin.H{"error": "无法读取当前索引"})
+		return
+	}
+	defer resp.Body.Close()
+	var state struct{ Index struct{ Snapshot string } }
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&state) != nil || state.Index.Snapshot != plan.Snapshot {
+		c.JSON(409, gin.H{"error": "本地索引与商品资料不一致，请等待同步或仅构建本地索引后重试"})
+		return
+	}
+	if !start {
+		c.Data(200, "application/json", raw)
+		return
+	}
+	startLight(plan.Snapshot, products, versions, false, plan.Base)
 	c.JSON(202, lightState())
 }
