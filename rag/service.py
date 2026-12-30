@@ -118,6 +118,7 @@ class Product(BaseModel):
     model: str | None
     url: str
     members: list[Member]
+    published: bool = False
     family: str = ""
     shopDigest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     details: list[Detail] = Field(default_factory=list)
@@ -133,6 +134,7 @@ class Product(BaseModel):
 
 
 class Build(BaseModel):
+    release: int = Field(default=0, ge=0, strict=True)
     products: list[Product] = Field(min_length=1)
     versions: dict[str, str]
 
@@ -144,6 +146,7 @@ class Sync(BaseModel):
 
 
 class Search(BaseModel, extra="forbid"):
+    release: int = Field(default=0, ge=0, strict=True)
     query: str = Field(min_length=1, max_length=200)
     topK: int = Field(ge=1, le=10)
 
@@ -176,6 +179,12 @@ def embed(body: Embed):
     return {"vectors": app.state.runtime.encode(body.texts)}
 
 
+def selected_index(runtime, release):
+    if not release:
+        return runtime.index
+    return vector_index.HybridIndex(runtime.db, runtime.revision, runtime.encode, release)
+
+
 def retrieve(body: Search | Build | Sync):
     if not slot.acquire(blocking=False):
         raise HTTPException(429, "search in progress")
@@ -186,10 +195,12 @@ def retrieve(body: Search | Build | Sync):
             result["versions"] = runtime.index.active["versions"]
             result["stages"] = []
         elif isinstance(body, Build):
-            result = runtime.index.build([p.model_dump(exclude_unset=True) for p in body.products], body.versions)
+            result = selected_index(runtime, body.release).build([p.model_dump(exclude_unset=True) for p in body.products], body.versions)
             result["stages"] = []
         else:
-            result = runtime.index.search(body.query, body.topK)
+            result = selected_index(runtime, body.release).search(body.query, body.topK)
+        if isinstance(body, (Build, Search)) and body.release:
+            result["release"] = body.release
         result["startup"] = runtime.status
         return result
     except vector_index.IndexUnavailable:
@@ -217,6 +228,8 @@ def sync(body: Sync):
 
 
 @app.get("/index")
-def index_status():
-    active = app.state.runtime.index.active
-    return {"index": active["stats"] if active else None, "busy": slot.locked()}
+def index_status(release: int = 0):
+    if release < 0:
+        raise HTTPException(400, "invalid release")
+    active = selected_index(app.state.runtime, release).active
+    return {**({"release": release} if release else {}), "index": active["stats"] if active else None, "busy": slot.locked()}

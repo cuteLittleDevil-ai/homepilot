@@ -32,6 +32,7 @@ type GraphHit = {
   edges: { capability: string; key: string; url: string; source?: { key: string; url: string } }[]
 }
 type Result = TimedResult & {
+  release?: number
   sources?:Record<string,{model:string,sku?:string,association?:{mode:string,source?:string,pending:boolean}}>
   light?: { message?: string; rows?: (Evidence & {model?: string; edges: {source: string; target: string; keywords: string}[]})[] }
   graph: { model?: string; message?: string; version?: string; rows?: GraphHit[] }
@@ -40,6 +41,7 @@ type Result = TimedResult & {
   vectorMs: number; extraMs: number; vector: Hit[]; hybrid: Hit[]
 }
 type IndexState = {
+  release?: number
   index: Pick<Result, 'count' | 'vectors' | 'snapshot' | 'chunks'> | null
   busy: boolean
   queue: { pending: number; retrying: number; last: { at: string; ms: number } | null } | null
@@ -154,8 +156,8 @@ const capabilityNames: Record<string, string> = {
 const memberCode = (id: string) => id.split('.').pop()!
 const capabilityName = (id: string) => capabilityNames[memberCode(id)] ?? memberCode(id)
 
-function sourceLabel(result: Result, key: Method) {
-  return key === 'graph' && Number(result.graph?.version) > 0
+function sourceLabel(result: Result) {
+  return Number(result.graph?.version) > 0
     ? '正式版 V' + result.graph.version
     : '采集预览 · ' + result.snapshot.slice(0, 10)
 }
@@ -176,7 +178,7 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
   const evidence = [...grouped].map(([code, edges]) => <details key={code} className="rag-declaration" open={grouped.size <= 3}>
       <summary>{code}{edges.length > 1 && ' · ' + edges.length + ' 条'}</summary>
       {edges.map(edge => <div key={edge.key} className="rag-edge">
-        <small>{sourceLabel(result, 'graph')}</small>
+        <small>{sourceLabel(result)}</small>
         {edge.source && <>
           {edge.source.url.startsWith('https://') && <a href={edge.source.url} target="_blank" rel="noreferrer">起始型号规格 ↗</a>}
           <small>{edge.source.key}</small>
@@ -201,7 +203,7 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
         ? grouped.size + ' 项能力 · ' + row.edges.length + ' 条声明'
         : route === 'related' ? '共享 ' + grouped.size + ' 项能力'
         : '能力匹配 ' + (requested.length - missing.length) + ' / ' + requested.length}</Tag>
-      {Number(result.graph.version) > 0 ? sourceLabel(result, 'graph') : row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'}
+      {Number(result.graph.version) > 0 ? sourceLabel(result) : row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'}
     </div>
     <div className="rag-source">{row.model}
       {row.url?.startsWith('https://') && <a href={row.url} target="_blank" rel="noreferrer">商品来源 ↗</a>}
@@ -308,7 +310,7 @@ function RankMatrix({columns, select, result}: {result: Result; columns: Column[
       <table aria-label="商品排名矩阵">
         <thead><tr>
           <th scope="col">商品 · {rows.length} 款</th>
-          {columns.map(({key}) => <th scope="col" key={key}>{methods[key]}<br/><small>{sourceLabel(result, key)}</small></th>)}
+          {columns.map(({key}) => <th scope="col" key={key}>{methods[key]}<br/><small>{sourceLabel(result)}</small></th>)}
         </tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}>
           <th scope="row">{row.name}</th>
@@ -339,7 +341,7 @@ function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Re
           {key !== 'hybrid' && <small>{caption}</small>}
         </div>
         <div className="rag-heading">
-          <Tag color={key === 'graph' && Number(result.graph.version) > 0 ? 'cyan' : undefined}>{sourceLabel(result, key)}</Tag>
+          <Tag color={Number(result.graph.version) > 0 ? 'cyan' : undefined}>{sourceLabel(result)}</Tag>
         </div>
         <div className="rag-heading">
           <small>命中 {cards.length} 款</small>
@@ -358,7 +360,7 @@ function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Re
       </section>)}
     </div>}
     <Drawer title={selected && <>
-      {methods[selected.method]}{selected.method === 'hybrid' && ' ' + hybridCaption} · {sourceLabel(result, selected.method)} · {selected.card.name}
+      {methods[selected.method]}{selected.method === 'hybrid' && ' ' + hybridCaption} · {sourceLabel(result)} · {selected.card.name}
     </>} size={680}
       open={!!selected} onClose={() => select(undefined)}>
       {selected?.card.detail}
@@ -367,7 +369,8 @@ function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Re
 }
 
 type TrialProduct = {id: string; name: string; sku: string; model: string}
-type LightJob = {
+export type LightJob = {
+  elapsedMs?: number
   trial?: boolean
   base?: string
   removed: number; removals: number; restored: number; cached: number; retries: number
@@ -387,7 +390,43 @@ function lightCount(job: LightJob) {
     : `已处理 ${job.done} / ${job.total} 款商品`
 }
 
-function LightProgress({job}: {job: LightJob}) {
+function LightDuration({job}: {job: LightJob}) {
+  // A worker already running during the upgrade has no server-side timer.
+  const legacy = job.elapsedMs == null && job.snapshot === import.meta.env.VITE_LIGHT_SNAPSHOT
+  const start = legacy ? Number(import.meta.env.VITE_LIGHT_START_MS) : 0
+  const [sample, setSample] = useState(() => performance.now())
+  const [now, setNow] = useState(sample)
+  useEffect(() => {
+    const received = performance.now()
+    setSample(received)
+    setNow(received)
+  }, [job])
+  useEffect(() => {
+    if (!job.running) return
+    const timer = window.setInterval(() => setNow(performance.now()), 1000)
+    return () => clearInterval(timer)
+  }, [job.running])
+  const [stopped, setStopped] = useState<number>()
+  useEffect(() => {
+    if (!start || job.running) return
+    const key = 'light-finished-' + start
+    let end = Date.now()
+    try {
+      end = Number(localStorage.getItem(key)) || end
+      localStorage.setItem(key, String(end))
+    } catch { /* Storage is optional. */ }
+    setStopped(end)
+  }, [start, job.running])
+  if (job.elapsedMs == null && !start) return null
+  const ms = job.elapsedMs == null ? (job.running ? Date.now() : stopped ?? Date.now()) - start
+    : job.elapsedMs + (job.running ? now - sample : 0)
+  const seconds = Math.floor(Math.max(0, ms) / 1000)
+  const clock = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(n => String(n).padStart(2, '0')).join(':')
+  return <b aria-live="off" title={legacy ? '按本次建图进程启动时间估算' : '从本次建图开始计时，包含准备、重试与保存'}>总耗时 {legacy && '约 '}{clock}</b>
+}
+
+export function LightProgress({job}: {job: LightJob}) {
   const item = job.current
   const cleaning = item?.operation === 'remove'
   const complete = !job.running && !job.error && job.phase === 'complete'
@@ -400,6 +439,7 @@ function LightProgress({job}: {job: LightJob}) {
     </div>
     <div className="rag-score">
       <b>{lightCount(job)}</b>
+      <LightDuration job={job}/>
       <span>复用 {job.reused} 款</span>
       {job.restored > 0 && <span>断点恢复 {job.restored} 款</span>}
       {job.cached > 0 && <span>复用响应 {job.cached} 次</span>}
@@ -410,7 +450,7 @@ function LightProgress({job}: {job: LightJob}) {
     <Progress percent={complete ? 100 : Math.min(99, Math.floor((job.done + job.removed) * 100 / (job.total + job.removals)))}
       status={job.error ? 'exception' : complete ? 'success' : 'active'} />
     <div className="rag-source">{complete
-      ? `已独立保存至 LightRAG ${job.trial ? '试跑图谱' : '本地图谱'}，共 ${job.nodes} 个实体、${job.edges} 条候选关系。${job.trial ? '' : '同一快照下可与 Neo4j 中的 KG-RAG 预览图对比。候选关系尚未发布为业务事实。'}`
+      ? `已独立保存至 LightRAG ${job.trial ? '试跑图谱' : '本地图谱'}，共 ${job.nodes} 个实体、${job.edges} 条候选关系。${job.trial ? '' : '可在对应数据源下开始对比。候选关系尚未发布为业务事实。'}`
       : job.removed < job.removals ? '先逐款清理旧证据。重建共享实体和关系时也会调用 DeepSeek 合并摘要。'
       : '逐款分段、抽取实体和关系、向量化并保存。进度按清理和商品处理的总步数计算。'}</div>
     {item && (job.running || job.error) && <div className="rag-current">
@@ -448,13 +488,13 @@ function LightProgress({job}: {job: LightJob}) {
 }
 
 type DeltaPlan = {message: string} | {
-  base: string; snapshot: string; signature: string; reused: number; total: number; estimate: number
+  full?: boolean; fullEstimate: number; base: string; snapshot: string; signature: string; reused: number; total: number; estimate: number
   removed: number; removals: number; inserted: number
   changes: {id: string; kind: string; name: string; chunks: number}[]
 }
 
-function DeltaSummary({revision, running}: {revision: number; running?: boolean}) {
-  const {data, error} = useData<DeltaPlan>('rag/light/incremental', revision)
+function DeltaSummary({release, revision, running}: {release: number; revision: number; running?: boolean}) {
+  const {data, error} = useData<DeltaPlan>('rag/light/incremental?release=' + release, revision)
   if (error) return <span role="status">商品变化暂不可用。{error}</span>
   if (!data) return <span>正在比对商品与本地图谱…</span>
   if ('message' in data) return <span>商品变化 · {data.message}</span>
@@ -480,10 +520,13 @@ function DeltaSummary({revision, running}: {revision: number; running?: boolean}
   </div>
 }
 
-function DeltaPreview({close, started, light, setLight}: {
+export function DeltaPreview({release, close, started, light, setLight, automatic}: {
+  automatic?: boolean
+  release: number
   close: () => void; started: (job: LightJob) => void; light: boolean; setLight: (value: boolean) => void
 }) {
-  const path = 'rag/light/incremental'
+  const [full, setFull] = useState(false)
+  const path = 'rag/light/incremental?release=' + release + (automatic ? '&mode=' + (full ? 'full' : 'auto') : '')
   const {data, error} = useData<DeltaPlan>(path)
   const plan = data && 'signature' in data ? data : undefined
   const [sending, setSending] = useState(false)
@@ -499,27 +542,33 @@ function DeltaPreview({close, started, light, setLight}: {
     }
   }
   const resume = plan && (plan.removed > 0 || plan.inserted > 0)
-  return <Modal open title="LightRAG 增量构建预览" width={650} onCancel={close} onOk={submit}
-    okText={resume ? '确认付费并继续' : '确认付费并增量构建'} cancelText="关闭" confirmLoading={sending} closable={!sending}
+  return <Modal open style={automatic ? {top:24} : undefined} title={automatic ? `V${release} · LightRAG 构建预览` : 'LightRAG 增量构建预览'} width={650} onCancel={() => !sending && close()} onOk={submit}
+    okText={plan?.full ? '确认付费并全量构建' : resume ? '确认付费并继续' : '确认付费并增量构建'} cancelText="关闭" confirmLoading={sending} closable={!sending}
     cancelButtonProps={{disabled: sending}} okButtonProps={{disabled: !plan || !light || !!failure}}>
+    {automatic && <Segmented disabled={sending} value={full ? 'full' : 'auto'} options={[{label:'优先复用',value:'auto'},{label:'全量构建',value:'full'}]}
+      onChange={v => {setFull(v === 'full'); setLight(false); setFailure('')}}/>}
     {!data && !error && <p>正在比对商品和已完成的本地图谱…</p>}
     {data && 'message' in data && <Alert type="info" showIcon title={data.message}/>}
     {plan && <>
-      <p>快照 {plan.base.slice(0,10)} → {plan.snapshot.slice(0,10)}</p>
+      <p>{plan.full ? <Tag color="blue">全量构建</Tag> : <Tag color="cyan">增量构建</Tag>}
+        {plan.full && !full && '没有匹配的原文，已预估全量构建。'}
+        {plan.base && <>基线 {plan.base.slice(0,10)} → </>}目标 {plan.snapshot.slice(0,10)}</p>
       <p>共 {plan.total} 款，复用 <b>{plan.reused}</b> 款，待写入 <b>{plan.total-plan.reused-plan.inserted}</b> 款。</p>
       {resume && <Alert type="info" showIcon title="已找到匹配的断点"
         description={`已清理旧证据 ${plan.removed} / ${plan.removals} 款，已写入 ${plan.inserted} 款。确认后从上次未完成的步骤继续。`} />}
+      {!plan.full && <p>全量约 {plan.fullEstimate.toLocaleString()} 个分片，当前方案约 {plan.estimate.toLocaleString()} 个。
+        需从副本移除 {plan.changes.filter(item => item.kind === '移除').length} 款范围外商品。旧图谱保留。</p>}
       <p>本次快照的全部变更</p>
-      <div style={{maxHeight: '32vh', overflow: 'auto'}}>
+      <div style={{maxHeight: 'min(28vh, 220px)', marginBottom:12, overflow: 'auto'}}>
         {plan.changes.map(item => <div key={item.id} style={{padding:'8px 0', borderTop:'1px solid #e7edf3', overflowWrap:'anywhere'}}>
           <Tag color={item.kind === '移除' ? 'orange' : 'cyan'}>{item.kind}</Tag>
           {item.name}{item.chunks > 0 && <small> · 约 {item.chunks} 个分片</small>}
         </div>)}
       </div>
-      <p>换绑或解除绑定可能同时移除旧文档、新增商城文档。旧图谱会保留。</p>
-      <Alert type="warning" showIcon title={`预计抽取约 ${plan.estimate} 个分片，按用量计费`}
-        description="变更商品的名称、型号、规格、商城文本（含 OCR）及相关共享实体摘要可能发送给 DeepSeek。网络异常时每个请求最多自动重试 2 次。重试和合并摘要可能额外计费。"/>
-      <p><Switch aria-label="允许增量抽取" checked={light} onChange={setLight} disabled={sending}/>　DeepSeek 抽取</p>
+
+      <Alert type="warning" showIcon title={`预计抽取约 ${plan.estimate.toLocaleString()} 个分片，按用量计费`}
+        description="变更商品的名称、型号、规格、商城文本（含 OCR）及相关共享实体摘要可能发送给 DeepSeek。增量构建遇网络异常时每个请求最多自动重试 2 次。重试和合并摘要可能额外计费。"/>
+      <p><Switch aria-label="允许 DeepSeek 抽取" checked={light} onChange={setLight} disabled={sending}/>　DeepSeek 抽取</p>
     </>}
     {(failure || error) && <Alert type="error" showIcon title={failure || error}/>}
   </Modal>
@@ -571,8 +620,9 @@ export function RagLab() {
   const [topK, setTopK] = useState(10)
   const [data, setData] = useState<Result>()
   const [revision, setRevision] = useState(0)
-  const status = useData<IndexState>('rag/index', revision)
-  const index = status.data?.index
+  const status = useData<IndexState>(loadingVersions ? '' : 'rag/index?release=' + graphVersion, revision)
+  const releaseMismatch = !!status.data && (status.data.release ?? 0) !== graphVersion
+  const index = releaseMismatch ? undefined : status.data?.index
   const queue = status.data?.queue
   const [error, setError] = useState('')
   const [searching, setSearching] = useState(false)
@@ -605,7 +655,7 @@ export function RagLab() {
     if (!building) void poll()
     return () => { active = false; clearTimeout(timer) }
   }, [building, picking, previewing])
-  const busy = searching || building
+  const busy = searching || building || releaseMismatch
   function confirmBuild() {
     modal.confirm({
       title: '构建索引并调用 DeepSeek？',
@@ -620,12 +670,12 @@ export function RagLab() {
     setError('')
     setNotice('')
     try {
-      const result = await api<Pick<Result, 'count' | 'vectors' | 'encoded' | 'snapshot' | 'timing' | 'graph'> & {light?: LightJob}>('rag/index', {light: withLight})
+      const result = await api<Pick<Result, 'count' | 'vectors' | 'encoded' | 'snapshot' | 'timing' | 'graph'> & {light?: LightJob}>('rag/index', {light: withLight, graphVersion})
       if (withLight && !result.light) throw Error('后台未启动 LightRAG，请更新并重启管理后台')
       if (result.light) setJob(result.light)
       if (!result.graph) throw Error("请重启管理后台以启用 KG-RAG")
       if (result.graph.message) setError(result.graph.message)
-      setNotice(`向量与关键词索引已就绪 · 快照 ${result.snapshot.slice(0, 10)} · ${result.count} 个商品 · 复用 ${result.vectors - result.encoded} 个向量 · 新建 ${result.encoded} 个 · 本地耗时 ${result.timing.serverMs.toFixed(1)} ms（取数 ${result.timing.sqlMs.toFixed(1)} ms，索引服务 ${result.timing.serviceMs.toFixed(1)} ms，图谱 ${(result.timing.graphMs ?? 0).toFixed(1)} ms）${result.graph.message ? "" : " · 已建预览图"}`)
+      setNotice(`向量与关键词索引已就绪 · 快照 ${result.snapshot.slice(0, 10)} · ${result.count} 个商品 · 复用 ${result.vectors - result.encoded} 个向量 · 新建 ${result.encoded} 个 · 本地耗时 ${result.timing.serverMs.toFixed(1)} ms（取数 ${result.timing.sqlMs.toFixed(1)} ms，索引服务 ${result.timing.serviceMs.toFixed(1)} ms，图谱 ${(result.timing.graphMs ?? 0).toFixed(1)} ms）${result.graph.message || graphVersion ? "" : " · 已建预览图"}`)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -647,8 +697,8 @@ export function RagLab() {
     const start = performance.now()
     try {
       const result = await api<Result>('rag/compare', { query, topK, graphVersion })
-      if (graphVersion > 0 && Number(result.graph?.version) !== graphVersion) {
-        throw Error('返回的 KG-RAG 版本与所选版本不一致，请刷新并检查后台。')
+      if ((result.release ?? 0) !== graphVersion || (graphVersion > 0 && Number(result.graph?.version) !== graphVersion)) {
+        throw Error('返回的检索版本与所选版本不一致，请刷新并检查后台。')
       }
       setData(result)
       timing.record(performance.now() - start, topK, result)
@@ -663,17 +713,19 @@ export function RagLab() {
   return <div className="rag-lab">
     <div className="rag-panel">
       <div className="rag-meta rag-sources">
-        <label htmlFor="rag-version">KG-RAG 数据源</label>
+        <label htmlFor="rag-version">四路数据源</label>
         <Select id="rag-version" value={loadingVersions ? undefined : graphVersion} loading={loadingVersions}
-          disabled={busy || loadingVersions} placeholder="读取版本…" style={{width: 244, maxWidth: '100%'}}
-          onChange={value => {setSelection(value); edit(query)}}
+          disabled={building || searching || loadingVersions} placeholder="读取版本…" style={{width: 244, maxWidth: '100%'}}
+          onChange={value => {setSelection(value); setNotice(''); setLight(false); edit(query)}}
           options={[
             ...ready.map(r => ({value:r.release_id, label:'正式版 V' + r.release_id + (r.is_current ? '（当前）' : '（历史）') + ' · ' + r.devices + ' 款'})),
-            {value:0, label:'采集预览' + (index ? ' · ' + index.count + ' 款' : '')},
+            {value:0, label:'采集预览'},
           ]} />
-        <span>{graphVersion ? 'Vector、Hybrid 和 LightRAG 使用采集预览' : '四种检索均使用采集预览'}
+        <span>{graphVersion ? '四种检索均使用正式版 V' + graphVersion : '四种检索均使用采集预览'}
           {(data || index) && ' · ' + (data?.count ?? index?.count) + ' 款'}</span>
       </div>
+      {releaseMismatch && <Alert type="error" title="后台未切换到所选版本，请更新并重启管理后台。"/>}
+      {graphVersion > 0 && status.data && !releaseMismatch && !index && !building && <Alert type="info" title={`V${graphVersion} 尚未构建本地索引`} action={<Button size="small" onClick={() => setManage(true)}>索引与图谱管理</Button>} />}
       {releases.error && <Alert type="warning" title="发布版本读取失败，当前仅可使用采集预览。"/>}
       <div className="rag-query">
         <Input size="large" aria-label="检索问题" maxLength={200} allowClear disabled={busy}
@@ -682,7 +734,7 @@ export function RagLab() {
           options={[3, 5, 10].map(value => ({value, label: 'Top ' + value}))}
           onChange={value => {setTopK(value); edit(query)}} />
         <Button type="primary" size="large" icon={<SearchOutlined />} loading={searching}
-          disabled={building || loadingVersions || !query.trim()} onClick={run}>开始对比</Button>
+          disabled={building || releaseMismatch || loadingVersions || !query.trim()} onClick={run}>开始对比</Button>
       </div>
       <div className="rag-examples">
         <small>示例</small>
@@ -701,7 +753,7 @@ export function RagLab() {
           title: example.query, width: 740, content: <ExampleGuide example={example} result={data} />,
         })}>解读示例</Button>}
         <div className="rag-tools">{timing.panel}
-          <Button size="small" onClick={() => setManage(true)}>索引与图谱管理</Button>
+          <Button size="small" disabled={loadingVersions} onClick={() => setManage(true)}>索引与图谱管理</Button>
         </div>
       </div>
       {(job?.running || building || job?.error || status.error || progressError) &&
@@ -710,7 +762,7 @@ export function RagLab() {
           {building ? '正在构建本地索引' : job?.running ? `LightRAG · ${lightCount(job)}` : '查看索引异常'}
         </Button>}
     </div>
-    <Drawer title="索引与图谱管理 · 采集预览" size={760} open={manage} onClose={() => setManage(false)}>
+    <Drawer title={'索引与图谱管理 · ' + (graphVersion ? '正式版 V' + graphVersion : '采集预览')} size={760} open={manage} onClose={() => setManage(false)}>
       <div className="rag-management">
         <div className="rag-index rag-meta">
           <b>检索索引</b>
@@ -731,12 +783,12 @@ export function RagLab() {
           <span>DeepSeek 抽取</span>
           <Button type="primary" size="small" disabled={busy || job?.running}
             onClick={() => setPreviewing(true)}>增量构建 LightRAG</Button>
-          <Button size="small" disabled={busy || !light || job?.running}
-            onClick={() => setPicking(true)}>选 10 款试跑</Button>
+          {!graphVersion && <Button size="small" disabled={busy || !light || job?.running}
+            onClick={() => setPicking(true)}>选 10 款试跑</Button>}
           <Button size="small" loading={buildMode === 'light'}
             disabled={busy || !light || job?.running} onClick={confirmBuild}>全量构建 LightRAG</Button>
           <span>{job?.running ? '正在建图。' : '增量预览免费，确认抽取后按用量计费。'}「开始对比」仅在本地查询。</span>
-          {manage && !building && <DeltaSummary key={job?.running ? 'running' : 'idle'} revision={revision} running={job?.running} />}
+          {manage && !building && <DeltaSummary release={graphVersion} key={job?.running ? 'running' : 'idle'} revision={revision} running={job?.running} />}
         </div>
         {buildMode === 'light' && <Alert type="info" showIcon title="正在构建本地索引，完成后启动 LightRAG 建图…" />}
         {!building && job?.total ? <LightProgress job={job} /> : null}
@@ -745,7 +797,7 @@ export function RagLab() {
         {error && <Alert type="error" showIcon title={error} />}
       </div>
     </Drawer>
-    {previewing && <DeltaPreview light={light} setLight={setLight} close={() => setPreviewing(false)} started={current => {
+    {previewing && <DeltaPreview release={graphVersion} light={light} setLight={setLight} close={() => setPreviewing(false)} started={current => {
       setPreviewing(false)
       setJob(current)
       setError('')
@@ -768,7 +820,7 @@ export function RagLab() {
           {methods[key]}
         </Checkbox>)}
       </div>
-      {data && <small title={data.snapshot + ' · ' + data.model}>{Number(data.graph?.version) > 0 ? '各列商品范围不同，切至采集预览可对比同一批商品。' : '采集快照 ' + data.snapshot.slice(0, 10)}</small>}
+      {data && <small title={data.snapshot + ' · ' + data.model}>{Number(data.graph?.version) > 0 ? '正式版 V' + data.graph.version + ' · 快照 ' + data.snapshot.slice(0, 10) : '采集快照 ' + data.snapshot.slice(0, 10)}</small>}
       {!index?.count && !data && <small>首次使用请先构建本地索引。</small>}
     </div>
     {searching && <Alert type="info" showIcon title="正在检索并核对证据…" />}

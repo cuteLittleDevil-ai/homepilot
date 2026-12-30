@@ -79,11 +79,12 @@ class IndexUnavailable(Exception):
 
 
 class HybridIndex:
-    def __init__(self, db, revision, encode):
+    def __init__(self, db, revision, encode, release=0):
+        self.collection = f"{INDEX}_release_{release}" if release else INDEX
         self.db, self.revision, self.encode = db, revision, encode
         self.active = None
-        if db.collection_exists(INDEX):
-            records = db.retrieve(INDEX, ids=[0], with_payload=True)
+        if db.collection_exists(self.collection):
+            records = db.retrieve(self.collection, ids=[0], with_payload=True)
             if records and records[0].payload["revision"] == revision:
                 self.active = records[0].payload
 
@@ -122,11 +123,11 @@ class HybridIndex:
         generation = sha256((self.revision + snapshot + json.dumps(versions, sort_keys=True)).encode()).hexdigest()
         if (self.active and self.active["generation"] == generation
                 and "versions" in self.active
-                and self.db.count(INDEX, count_filter=self.generation_filter()).count == len(docs)):
+                and self.db.count(self.collection, count_filter=self.generation_filter()).count == len(docs)):
             return dict(self.active["stats"], encoded=0)
 
-        if not self.db.collection_exists(INDEX):
-            self.db.create_collection(INDEX, vectors_config={
+        if not self.db.collection_exists(self.collection):
+            self.db.create_collection(self.collection, vectors_config={
                 "dense": models.VectorParams(size=512, distance=models.Distance.COSINE)},
                 sparse_vectors_config={"bm25": models.SparseVectorParams()})
 
@@ -156,19 +157,19 @@ class HybridIndex:
                 payload=dict(product=doc["id"], generation=generation, position=i,
                              version=versions[doc["id"]], doc=doc)))
             if len(points) == 128 or i == len(docs)-1:
-                self.db.upsert(INDEX, points=points, wait=True)
+                self.db.upsert(self.collection, points=points, wait=True)
                 points = []
 
         # Publish only after every batch is durable. Readers pin one generation.
         stats = dict(snapshot=snapshot, count=len(versions), chunks=len(docs),
                      vectors=len(texts), model=compare.MODEL)
         manifest = dict(revision=self.revision, generation=generation, vocab=vocab, stats=stats, versions=versions)
-        self.db.upsert(INDEX, points=[models.PointStruct(id=0, vector={}, payload=manifest)], wait=True)
+        self.db.upsert(self.collection, points=[models.PointStruct(id=0, vector={}, payload=manifest)], wait=True)
         previous = self.active
         self.active = manifest
         if previous and previous["generation"] != generation:
             # Only retire the derived points of the previously published snapshot.
-            self.db.delete(INDEX, points_selector=models.FilterSelector(
+            self.db.delete(self.collection, points_selector=models.FilterSelector(
                 filter=self.generation_filter(previous)), wait=True)
         return dict(stats, encoded=len(missing))
 
@@ -177,7 +178,7 @@ class HybridIndex:
         total = 0
         while True:
             points, offset = self.db.scroll(
-                INDEX, scroll_filter=self.generation_filter(), offset=offset,
+                self.collection, scroll_filter=self.generation_filter(), offset=offset,
                 limit=128, with_vectors=["dense"], with_payload=True)
             total += len(points)
             yield from points
@@ -205,7 +206,7 @@ class HybridIndex:
 
     def ranked(self, using, query):
         groups = self.db.query_points_groups(
-            INDEX, group_by="product", group_size=1, limit=CANDIDATES, using=using,
+            self.collection, group_by="product", group_size=1, limit=CANDIDATES, using=using,
             query=query, query_filter=self.generation_filter(), with_vectors=False,
             with_payload=True).groups
         hits = sorted((g.hits[0] for g in groups), key=lambda h: (-h.score, h.payload["position"]))

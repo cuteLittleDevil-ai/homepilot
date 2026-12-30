@@ -315,3 +315,80 @@ func TestRAGLinkedCapabilities(t *testing.T) {
 	exec(`update catalog.collection_items set review_status='revoked' where batch_id=$1 and item_kind='auto_model'`, shop)
 	check("none", "")
 }
+
+func TestRAGInvalidRelease(t *testing.T) {
+	h := server{}.routes("127.0.0.1:8090")
+	for _, path := range []string{"index?release=-1", "light/incremental?release=oops", "index?release=9223372036854775808"} {
+		r := httptest.NewRequest("GET", "http://127.0.0.1:8090/api/rag/"+path, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 400 {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+	}
+}
+
+func TestRAGReleasedDataset(t *testing.T) {
+	if os.Getenv("HOMEPILOT_TEST_RELEASE_RAG") != "1" {
+		t.Skip("requires local releases with synchronized graphs")
+	}
+	t.Chdir("../..")
+	ctx := t.Context()
+	db, err := catalog.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query(ctx, `select release_id,count(*) from catalog.devices join catalog.catalog_versions using(release_id) where graph_status='ready' group by release_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var id int64
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			t.Fatal(err)
+		}
+		raw, versions, err := readVersionDataset(ctx, db, nil, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var products []ragProduct
+		var hashes map[string]string
+		if json.Unmarshal(raw, &products) != nil || json.Unmarshal(versions, &hashes) != nil || len(products) != n || len(hashes) != n {
+			t.Fatalf("V%d expected %d products", id, n)
+		}
+		total := 0
+		for _, p := range products {
+			var members []struct{ Service, Kind, Code, URL string }
+			graph, err := catalog.ReadGraph(ctx, id, p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence, ok := graph["members"].([]any)
+			if !p.Published || !ok || hashes[p.ID] == "" || json.Unmarshal(p.Members, &members) != nil || len(members) != len(evidence) {
+				t.Fatalf("V%d invalid evidence %s", id, p.ID)
+			}
+			seen := map[[2]string]int{}
+			for _, m := range members {
+				seen[[2]string{m.Service + "." + m.Kind + "." + m.Code, m.URL}]++
+			}
+			for _, item := range evidence {
+				edge := item.(map[string]any)
+				key := [2]string{edge["code"].(string), edge["url"].(string)}
+				if seen[key] == 0 {
+					t.Fatalf("V%d %s missing %s", id, p.ID, key[0])
+				}
+				seen[key]--
+			}
+			total += len(members)
+		}
+		t.Logf("V%d products=%d declarations=%d", id, n, total)
+		count++
+	}
+	if rows.Err() != nil || count == 0 {
+		t.Fatalf("missing releases: %v", rows.Err())
+	}
+}

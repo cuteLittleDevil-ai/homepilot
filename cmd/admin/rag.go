@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -126,6 +128,7 @@ func (s server) compareRAG(c *gin.Context) { s.runRAG(c, "/search") }
 func (s server) runRAG(c *gin.Context, path string) {
 	started := time.Now()
 	var req struct {
+		Light        bool   `json:"light"`
 		GraphVersion int64  `json:"graphVersion"`
 		Query        string `json:"query"`
 		TopK         int    `json:"topK"`
@@ -145,15 +148,12 @@ func (s server) runRAG(c *gin.Context, path string) {
 		c.JSON(429, gin.H{"error": "本地模型正在检索，请稍后重试"})
 		return
 	}
-	var build struct {
-		Light bool `json:"light"`
-	}
 	if path == "/index" && c.Request.ContentLength != 0 {
-		if c.ShouldBindJSON(&build) != nil {
-			c.JSON(400, gin.H{"error": "索引构建参数无效"})
+		if c.ShouldBindJSON(&req) != nil || req.GraphVersion < 0 {
+			bad(c, "索引构建参数无效")
 			return
 		}
-		if build.Light && !lightReady(c) {
+		if req.Light && !lightReady(c) {
 			return
 		}
 	}
@@ -172,7 +172,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 			return
 		}
 	}
-	input, err := json.Marshal(gin.H{"query": req.Query, "topK": req.TopK})
+	input, err := json.Marshal(gin.H{"release": req.GraphVersion, "query": req.Query, "topK": req.TopK})
 	if path == "/index" {
 		sqlStart := time.Now()
 		tx, beginErr := s.db.Begin(ctx)
@@ -188,7 +188,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 			c.JSON(429, gin.H{"error": "索引正在同步，请稍后重试"})
 			return
 		}
-		if products, versions, err = readDataset(ctx, tx, nil); err != nil {
+		if products, versions, err = readVersionDataset(ctx, tx, nil, req.GraphVersion); err != nil {
 			fail(c, err)
 			return
 		}
@@ -197,7 +197,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 			c.JSON(422, gin.H{"error": "暂无商品，请先采集商品"})
 			return
 		}
-		input, err = json.Marshal(gin.H{"products": products, "versions": versions})
+		input, err = json.Marshal(gin.H{"release": req.GraphVersion, "products": products, "versions": versions})
 	}
 	if err != nil {
 		fail(c, err)
@@ -216,11 +216,16 @@ func (s server) runRAG(c *gin.Context, path string) {
 		case http.StatusTooManyRequests:
 			message = "本地模型正在检索，请稍后重试"
 		case http.StatusConflict:
-			message = "索引未就绪，请先构建索引"
+			message = "所选数据源的索引未就绪，请在「索引与图谱管理」中点击「仅构建本地索引」"
 		case http.StatusGatewayTimeout:
 			message = "检索超时，请稍后重试"
 		}
 		c.JSON(status, gin.H{"error": message})
+		return
+	}
+	var indexedRelease int64
+	if req.GraphVersion > 0 && (json.Unmarshal(response["release"], &indexedRelease) != nil || indexedRelease != req.GraphVersion) {
+		c.JSON(502, gin.H{"error": "检索服务未返回所选正式版本，请更新服务"})
 		return
 	}
 	graphStart := time.Now()
@@ -234,7 +239,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 	graph := gin.H{"version": fmt.Sprint(version)}
 	var expected map[string]string
 	if path == "/index" {
-		if graphErr == nil {
+		if version < 0 && graphErr == nil {
 			graphErr = catalog.BuildRAGGraph(ctx, version, snapshot, products, versions)
 		}
 	} else {
@@ -331,7 +336,7 @@ func (s server) runRAG(c *gin.Context, path string) {
 			ids = append(ids, id)
 		}
 		var current map[string]string
-		verified, rawVersions, err := readDataset(ctx, s.db, ids)
+		verified, rawVersions, err := readVersionDataset(ctx, s.db, ids, req.GraphVersion)
 		if err != nil {
 			fail(c, err)
 			return
@@ -361,11 +366,11 @@ func (s server) runRAG(c *gin.Context, path string) {
 		response["sources"], _ = json.Marshal(sources)
 		sqlTime = time.Since(sqlStart)
 		lightStart := time.Now()
-		light := s.compareLight(ctx, snapshot, req.Query, req.TopK)
+		light := s.compareLight(ctx, snapshot, req.Query, req.TopK, req.GraphVersion)
 		lightTime = time.Since(lightStart)
 		response["light"], _ = json.Marshal(light)
 	}
-	if build.Light {
+	if path == "/index" && req.Light {
 		if !lightSnapshot.MatchString(snapshot) {
 			c.JSON(502, gin.H{"error": "快照标识无效，未启动 LightRAG"})
 			return
@@ -404,11 +409,24 @@ func hitVersions(response map[string]json.RawMessage, k int) (map[string]string,
 	return versions, nil
 }
 
+func requestedRelease(c *gin.Context) (int64, bool) {
+	release, err := strconv.ParseInt(c.DefaultQuery("release", "0"), 10, 64)
+	if err != nil || release < 0 {
+		bad(c, "无效的发布版本")
+		return 0, false
+	}
+	return release, true
+}
+
 func (s server) indexStatus(c *gin.Context) {
+	release, ok := requestedRelease(c)
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 	defer cancel()
 	var queue json.RawMessage
-	if s.autoRAG {
+	if s.autoRAG && release == 0 {
 		err := s.db.QueryRow(ctx, `select json_build_object(
  'pending',count(*) filter(where processed_at is null),
  'retrying',count(*) filter(where processed_at is null and attempts>0),
@@ -420,19 +438,38 @@ func (s server) indexStatus(c *gin.Context) {
 			return
 		}
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ragURL+"/index", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/index?release=%d", ragURL, release), nil)
 	resp, err := ragHTTP.Do(req)
 	var result struct {
-		Index json.RawMessage `json:"index"`
-		Busy  bool            `json:"busy"`
-		Queue json.RawMessage `json:"queue"`
+		Release    int64           `json:"release,omitempty"`
+		Index      json.RawMessage `json:"index"`
+		Busy       bool            `json:"busy"`
+		Queue      json.RawMessage `json:"queue"`
+		LightReady bool            `json:"lightReady"`
 	}
 	if err == nil {
 		defer resp.Body.Close()
 	}
-	if err != nil || resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&result) != nil || result.Index == nil {
+	if err != nil || resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&result) != nil || result.Index == nil || result.Release != release {
 		c.JSON(503, gin.H{"error": "无法读取索引状态，请检查检索服务"})
 		return
+	}
+	if release > 0 {
+		var index struct{ Snapshot string }
+		if json.Unmarshal(result.Index, &index) == nil && lightSnapshot.MatchString(index.Snapshot) {
+			dir := ".rag/light/" + index.Snapshot + "/"
+			if raw, err := os.ReadFile(dir + "versions.json"); err == nil {
+				_, hashes, err := readVersionDataset(ctx, s.db, nil, release)
+				var stored, current map[string]string
+				result.LightReady = err == nil && json.Unmarshal(raw, &stored) == nil && json.Unmarshal(hashes, &current) == nil && len(stored) > 0 && maps.Equal(stored, current)
+				for _, file := range []string{"graph_chunk_entity_relation.graphml", "kv_store_full_docs.json", "kv_store_doc_status.json", "kv_store_text_chunks.json", "vdb_chunks.json", "vdb_entities.json", "vdb_relationships.json"} {
+					if info, err := os.Stat(dir + file); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+						result.LightReady = false
+						break
+					}
+				}
+			}
+		}
 	}
 	result.Queue = queue
 	c.JSON(200, result)

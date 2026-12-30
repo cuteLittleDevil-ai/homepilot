@@ -51,12 +51,14 @@ type lightEvent struct {
 
 type lightStatus struct {
 	lightEvent
-	Base     string `json:"base,omitempty"`
-	Trial    bool   `json:"trial"`
-	Snapshot string `json:"snapshot"`
-	Total    int    `json:"total"`
-	Running  bool   `json:"running"`
-	Error    string `json:"error,omitempty"`
+	started   time.Time
+	ElapsedMs int64  `json:"elapsedMs"`
+	Base      string `json:"base,omitempty"`
+	Trial     bool   `json:"trial"`
+	Snapshot  string `json:"snapshot"`
+	Total     int    `json:"total"`
+	Running   bool   `json:"running"`
+	Error     string `json:"error,omitempty"`
 }
 
 var lightJob struct {
@@ -65,10 +67,18 @@ var lightJob struct {
 	updated time.Time
 }
 
+// Keep the job clock separate from per-product progress events.
+func (s lightStatus) at(now time.Time) lightStatus {
+	if s.Running && !s.started.IsZero() {
+		s.ElapsedMs = max(0, now.Sub(s.started).Milliseconds())
+	}
+	return s
+}
+
 func lightState() lightStatus {
 	lightJob.Lock()
 	defer lightJob.Unlock()
-	s := lightJob.status
+	s := lightJob.status.at(time.Now())
 	if s.Running && s.Current != nil {
 		item := *s.Current
 		item.Ms += int(time.Since(lightJob.updated).Milliseconds())
@@ -86,7 +96,7 @@ func startLight(snapshot string, products, versions json.RawMessage, trial bool,
 	json.Unmarshal(products, &rows)
 	input, _ := json.Marshal(gin.H{"snapshot": snapshot, "products": products, "versions": versions, "trial": trial, "base": base})
 	lightJob.Lock()
-	lightJob.status = lightStatus{lightEvent: lightEvent{Phase: "prepare"}, Base: base, Trial: trial, Snapshot: snapshot, Total: len(rows), Running: true}
+	lightJob.status = lightStatus{started: time.Now(), lightEvent: lightEvent{Phase: "prepare"}, Base: base, Trial: trial, Snapshot: snapshot, Total: len(rows), Running: true}
 	lightJob.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
@@ -105,6 +115,7 @@ func startLight(snapshot string, products, versions json.RawMessage, trial bool,
 		lightJob.Lock()
 		defer lightJob.Unlock()
 		s := &lightJob.status
+		*s = s.at(time.Now())
 		s.Running = false
 		if err != nil || s.Phase != "complete" || s.Done != s.Total {
 			slog.Error("LightRAG worker failed", "removed", s.Removed, "removals", s.Removals, "failure", s.Failure, "workerError", s.WorkerError, "phase", s.Phase, "done", s.Done, "total", s.Total, "calls", s.Calls, "vectors", s.Vectors, "errorType", fmt.Sprintf("%T", err))
@@ -165,7 +176,7 @@ type lightHit struct {
 
 var lightSnapshot = regexp.MustCompile("^[a-f0-9]{64}$")
 
-func (s server) compareLight(ctx context.Context, snapshot, query string, limit int) gin.H {
+func (s server) compareLight(ctx context.Context, snapshot, query string, limit int, release int64) gin.H {
 	if !lightSnapshot.MatchString(snapshot) {
 		return gin.H{"message": "快照标识无效，已跳过 LightRAG。"}
 	}
@@ -196,7 +207,7 @@ func (s server) compareLight(ctx context.Context, snapshot, query string, limit 
 	for i, h := range hits {
 		ids[i] = h.ID
 	}
-	products, hashes, err := readDataset(ctx, s.db, ids)
+	products, hashes, err := readVersionDataset(ctx, s.db, ids, release)
 	var rows []ragProduct
 	var current map[string]string
 	if err != nil || json.Unmarshal(products, &rows) != nil || json.Unmarshal(hashes, &current) != nil || !matchLight(hits, rows, versions, current) {
@@ -316,10 +327,19 @@ func (s server) lightTrial(c *gin.Context) {
 // Recompute the preview on confirmation so a new review cannot silently
 // increase the set of products sent for extraction.
 func (s server) lightIncremental(c *gin.Context) {
+	release, ok := requestedRelease(c)
+	if !ok {
+		return
+	}
+	mode := c.DefaultQuery("mode", "incremental")
+	if mode != "incremental" && (release == 0 || (mode != "auto" && mode != "full")) {
+		bad(c, "无效的建图方式")
+		return
+	}
 	var req struct{ Signature string }
 	start := c.Request.Method == http.MethodPost
 	if start && (c.ShouldBindJSON(&req) != nil || !lightSnapshot.MatchString(req.Signature)) {
-		bad(c, "请先预览增量更新")
+		bad(c, "请先预览建图方案")
 		return
 	}
 	select {
@@ -333,16 +353,23 @@ func (s server) lightIncremental(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	products, versions, err := readDataset(ctx, s.db, nil)
+	products, versions, err := readVersionDataset(ctx, s.db, nil, release)
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	input, _ := json.Marshal(gin.H{"products": products, "versions": versions})
+	if release > 0 && string(products) == "[]" {
+		c.JSON(409, gin.H{"error": "正式版本不存在或尚未同步图谱"})
+		return
+	}
+	input, _ := json.Marshal(gin.H{"products": products, "versions": versions, "mode": mode})
 	cmd := exec.CommandContext(ctx, ".rag/venv/bin/python", "-B", "rag/light_delta.py")
 	cmd.Stdin = bytes.NewReader(input)
 	raw, err := cmd.Output()
-	var plan struct{ Snapshot, Base, Signature, Message string }
+	var plan struct {
+		Snapshot, Base, Signature, Message string
+		Full                               bool
+	}
 	if err != nil || json.Unmarshal(raw, &plan) != nil {
 		c.JSON(503, gin.H{"error": "无法读取图谱差异，请检查本地 LightRAG 环境"})
 		return
@@ -355,19 +382,24 @@ func (s server) lightIncremental(c *gin.Context) {
 		}
 		return
 	}
-	if !lightSnapshot.MatchString(plan.Base) || !lightSnapshot.MatchString(plan.Snapshot) || (start && plan.Signature != req.Signature) {
+	validBase := lightSnapshot.MatchString(plan.Base) && !plan.Full && mode != "full"
+	validFull := plan.Full && mode != "incremental" && plan.Base == "" && release > 0
+	if (!validBase && !validFull) || !lightSnapshot.MatchString(plan.Signature) || !lightSnapshot.MatchString(plan.Snapshot) || (start && plan.Signature != req.Signature) {
 		c.JSON(409, gin.H{"error": "快照或商品已变化，请重新预览"})
 		return
 	}
-	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, ragURL+"/index", nil)
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/index?release=%d", ragURL, release), nil)
 	resp, err := ragHTTP.Do(request)
 	if err != nil {
 		c.JSON(503, gin.H{"error": "无法读取当前索引"})
 		return
 	}
 	defer resp.Body.Close()
-	var state struct{ Index struct{ Snapshot string } }
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&state) != nil || state.Index.Snapshot != plan.Snapshot {
+	var state struct {
+		Release int64
+		Index   struct{ Snapshot string }
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&state) != nil || state.Release != release || state.Index.Snapshot != plan.Snapshot {
 		c.JSON(409, gin.H{"error": "本地索引与商品资料不一致，请等待同步或仅构建本地索引后重试"})
 		return
 	}

@@ -82,6 +82,24 @@ class HybridTest(unittest.TestCase):
         self.calls.extend(texts)
         return [[1., float("插座" in t)] + [0.] * 510 for t in texts]
 
+    def test_release_isolation(self):
+        preview = self.index.build(self.products, self.versions)
+        first = vector_index.HybridIndex(self.db, "r", self.encode, 1)
+        with self.assertRaises(vector_index.IndexUnavailable):
+            first.search("开关", 1)
+        published = [dict(p, published=True) for p in self.products]
+        one = first.build(published, self.versions)
+        self.assertNotEqual(preview["snapshot"], one["snapshot"])
+        second = vector_index.HybridIndex(self.db, "r", self.encode, 2)
+        second.build(published[:1], {"0": "v2"})
+        for release, count in [(0, 3), (1, 3), (2, 1)]:
+            result = vector_index.HybridIndex(self.db, "r", self.encode, release).search("开关", 3)
+            for method in ("vector", "hybrid"):
+                self.assertEqual(len(result[method]), count)
+                for hit in result[method]:
+                    self.assertEqual(bool(hit["doc"].get("published")), bool(release))
+                    self.assertEqual(hit["version"], "v2" if release == 2 else "v")
+
     def test_reopen_and_query_only(self):
         with self.assertRaises(vector_index.IndexUnavailable):
             self.index.search("智能", 1)

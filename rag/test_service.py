@@ -48,6 +48,22 @@ class ServiceTest(unittest.TestCase):
         self.assertNotIn("internal failure", response.text)
         self.assertEqual(self.client.post("/search", json=self.payload).status_code, 200)
 
+    def test_release_routing(self):
+        for value in [-1, "2", True]:
+            self.assertEqual(self.client.post("/search", json=dict(self.payload, release=value)).status_code, 422)
+        with patch("service.vector_index.HybridIndex") as factory:
+            index = factory.return_value
+            index.active = None
+            index.build.return_value = {"count": 1}
+            index.search.return_value = {"stages": []}
+            self.assertEqual(self.client.get("/index?release=2").json()["release"], 2)
+            for path, body in [("/index", self.build), ("/search", self.payload)]:
+                response = self.client.post(path, json=dict(body, release=2))
+                self.assertEqual(response.json()["release"], 2)
+            self.assertEqual([call.args[-1] for call in factory.call_args_list], [2, 2, 2])
+            self.runtime.index.build.assert_not_called()
+            self.runtime.index.search.assert_not_called()
+
     def test_build_is_explicit(self):
         self.runtime.index.build.return_value = {"count": 1}
         self.assertEqual(self.client.post("/index", json=self.build).status_code, 200)

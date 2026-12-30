@@ -239,6 +239,11 @@ async def build(products, directory, complete, encode, report, trial=False, chan
     if changes is not None:
         docs = json.loads((directory / "kv_store_doc_status.json").read_text())
         fragments = json.loads((directory / "kv_store_text_chunks.json").read_text())
+        stored = json.loads((directory / "kv_store_full_docs.json").read_text())
+        if stored.keys() != docs.keys() or any(
+                stored.get(p["id"], {}).get("content") != content(p) or
+                stored[p["id"]].get("file_path") != p["id"] for p in products):
+            raise RuntimeError("stale document content")
         if docs.keys() != {p["id"] for p in products} or any(
                 part["full_doc_id"] not in docs or part["file_path"] != part["full_doc_id"]
                 for part in fragments.values()):

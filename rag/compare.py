@@ -50,6 +50,8 @@ def chunks(products):
     for product in products:
         title = " ".join(filter(None, (product["name"], product["sku"], product["model"])))
         base = dict(id=product["id"], name=product["name"], url=product["url"])
+        if product.get("published"):
+            base["published"] = True
         yield dict(base, text=title)
         yield from detail_chunks(product, base)
         for m in product["members"]:

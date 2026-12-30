@@ -60,3 +60,10 @@
   .ask-page .panel { padding:14px; }
   .ask-results .release-product { grid-template-columns:72px minmax(0,1fr); padding:12px; }
 }
+.release-indexes { display:grid; grid-template-columns:108px 1fr; align-items:center; justify-items:start; row-gap:5px; font-size:13px; }
+.release-indexes .ant-tag { margin:0; }
+.release-indexes .ant-btn { padding-inline:2px; }
+.release-mobile { display:grid; gap:10px; overflow-wrap:anywhere; }
+.release-mobile small { color:#51667c; }
+.release-mobile .release-indexes { grid-template-columns:100px minmax(0,1fr); }
+.release-mobile .release-actions { gap:3px; }

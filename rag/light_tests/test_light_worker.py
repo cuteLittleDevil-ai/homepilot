@@ -45,6 +45,35 @@ class LightBuildTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[0]["edges"][0]["keywords"], "能力")
         self.assertEqual(complete.await_count, 2)
 
+    async def test_release_reuses_only_identical_source_text(self):
+        root = self.directory
+        source = root / ("a" * 64)
+        products = [dict(p, published=True) for p in self.products]
+        versions = {p["id"]: "released" for p in products}
+        full = plan(products, versions, root, mode="auto")
+        self.assertTrue(full["full"])
+        self.assertEqual(full["estimate"], 2)
+        self.assertIn("message", plan(products, versions, root))
+
+        async def encode(texts):
+            return [[0.1] * 512 for _ in texts]
+
+        complete = AsyncMock(return_value="entity<|#|>设备<|#|>product<|#|>家电\n<|COMPLETE|>")
+        await build(self.products, source, complete, encode, self.events.append)
+        (source / "versions.json").write_text(json.dumps({k: "preview" for k in versions}))
+        changed = [dict(products[0], model="changed"), products[1]]
+        delta = plan(changed, versions, root, mode="auto")
+        self.assertEqual((delta["reused"], delta["estimate"], delta["fullEstimate"]), (1, 1, 2))
+        self.assertEqual(delta["changes"][0]["id"], "switch")
+        self.assertNotEqual(delta["signature"], plan(changed, versions, root, mode="full")["signature"])
+        same = plan(products, versions, root, mode="auto")
+        self.assertEqual(same["changes"], [])
+        offline = AsyncMock(side_effect=AssertionError("unexpected paid call"))
+        await incremental(dict(same, products=products, versions=versions), offline, encode, self.events.append, root)
+        offline.assert_not_awaited()
+        self.assertEqual(json.loads((root / same["snapshot"] / "versions.json").read_text()), versions)
+        self.assertIn("已有完整图谱", plan(products, versions, root, mode="auto")["message"])
+
     async def test_bad_embedding_stops_before_cloud(self):
         complete = AsyncMock()
         with self.assertRaisesRegex(ValueError, "invalid embedding"):
