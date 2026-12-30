@@ -1,0 +1,39 @@
+.evaluations,.eval-editor { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
+.evaluations h3 { margin:0; }
+.evaluations .panel { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+.evaluations small,.eval-editor small { line-height:1.65; overflow-wrap:anywhere; }
+.eval-line,.eval-controls { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }
+.eval-controls { justify-content:flex-start; }
+.eval-controls .ant-select { min-width:180px; }
+.eval-line .ant-select { width:385px; max-width:100%; }
+.eval-tabs { justify-self:start; }
+.eval-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.eval-stats>div { background:#f2f7fa; padding:14px 16px; border-radius:10px; color:#36516c; font-size:13px; }
+.eval-stats b { display:block; font-size:25px; color:#11344d; margin:6px 0; font-variant-numeric:tabular-nums; }
+.eval-stats>div:first-child { background:#e6f6f2; }
+.eval-stats>div:first-child b { color:#08786e; }
+.eval-scroll { overflow:auto; }
+.eval-scroll table { width:100%; min-width:680px; font-size:13px; font-variant-numeric:tabular-nums; border-collapse:collapse; }
+.eval-scroll td,.eval-scroll th { text-align:right; padding:12px 8px; border-bottom:1px solid #e5edf3; }
+.eval-scroll th:first-child { text-align:left; }
+.eval-scroll tbody tr:last-child { color:#08786e; font-weight:600; }
+.eval-meter { display:inline-block; width:100%; position:relative; isolation:isolate; padding:3px 6px; }
+.eval-meter i { background:#def3ee; border-radius:4px; position:absolute; inset:0; z-index:-1; }
+.eval-question { display:grid; gap:6px; padding:14px 0 2px; border-top:1px solid #e0e8ef; font-size:14px; }
+.eval-detail { display:grid; gap:12px; }
+.eval-detail>div { display:grid; grid-template-columns:110px minmax(0,1fr); gap:10px; }
+.eval-detail small { display:block; }
+.eval-question .ant-tag,.eval-detail .ant-tag { white-space:normal; margin:3px 6px 2px 0; overflow-wrap:anywhere; max-width:100%; }
+.eval-editor { margin-top:14px; }
+.eval-evidence { overflow:auto; max-height:25vh; font-size:13px; padding:10px; background:#f4f7fa; border-radius:8px; }
+.eval-evidence>div+div { margin-top:10px; }
+@media(max-width:760px){
+ .layout:has(.evaluations) nav { flex-wrap:wrap; gap:4px; }
+ .layout:has(.evaluations) nav a { flex:1 0 21%; }
+ .eval-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+ .eval-stats>div { padding:10px; }
+ .eval-stats b { font-size:21px; }
+ .eval-detail>div { grid-template-columns:minmax(0,1fr); gap:4px; }
+ .eval-detail small { display:inline; margin-left:8px; }
+ .eval-controls .ant-select,.eval-controls .ant-btn { width:100%; }
+}

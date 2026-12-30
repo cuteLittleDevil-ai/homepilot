@@ -5,6 +5,7 @@ import { hasClue, type Snapshot } from './MiShop'
 import { SchedulePanel } from './SchedulePanel'
 import { RagLab } from './RagLab'
 import { ReleaseAsk } from './ReleaseAsk'
+import { Evaluations } from './Evaluations'
 import { Releases } from './Releases'
 import { categoryName } from './categories'
 import { Devices } from './Devices'
@@ -21,6 +22,7 @@ import {
   ControlOutlined,
   AuditOutlined,
   ExperimentOutlined,
+  BarChartOutlined,
   ReloadOutlined,
   HomeFilled,
   MenuFoldOutlined,
@@ -179,6 +181,13 @@ const pages = [
     icon: ExperimentOutlined,
     hint: '用同一问题对比 KG-RAG、LightRAG、纯向量与混合检索',
     view: (rev: number) => <RagLab key={rev} />,
+  },
+  {
+    id: 'evaluations',
+    title: '评测中心',
+    icon: BarChartOutlined,
+    hint: '在同一正式快照上比较四路检索、RRF 融合与最终推荐',
+    view: (rev: number) => <Evaluations key={rev} />,
   },
 ]
 function Shell() {
