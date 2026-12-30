@@ -111,6 +111,7 @@ func (s server) routes(addr string) http.Handler {
 	r.GET("/api/preview", s.preview)
 	r.POST("/api/preview/correct", s.correctProduct)
 	r.POST("/api/publish", s.publish)
+	r.POST("/api/releases/recommend", s.recommend)
 	r.POST("/api/sync", s.sync)
 	r.GET("/api/graph", s.graph)
 	r.GET("/api/rag/light", lightProgress)

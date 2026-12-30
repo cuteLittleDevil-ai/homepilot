@@ -1,5 +1,6 @@
-import {Alert,App,Button,Input,Modal,Spin,Table,Tag} from 'antd'
+import {Alert,App,Button,Grid,Input,Modal,Spin,Table,Tag} from 'antd'
 import {useState} from 'react'
+import {ReleaseAsk} from './ReleaseAsk'
 import {api,date,useData} from './api'
 
 const reasons={sku:'零售型号重复',device:'技术规格重复',missing:'缺少已发布证据'}
@@ -10,6 +11,8 @@ const status:Record<string,string>={pending:'待同步',ready:'已同步',failed
 export function Releases({rev}:{rev:number}){
  const [step,update]=useState(0),[note,setNote]=useState(''),[open,show]=useState(false),[busy,wait]=useState(false)
  const [syncing,sync]=useState(0)
+ const wide=Grid.useBreakpoint().sm
+ const [asking,ask]=useState<Version>()
  const {message}=App.useApp()
  const {data:p,error}=useData<Plan>('preview',step+rev)
  const versions=useData<Version[]>('releases',step+rev)
@@ -51,9 +54,12 @@ export function Releases({rev}:{rev:number}){
  {title:'商品 / 能力',render:(_,v)=>v.devices+' / '+v.caps},
  {title:'发布时间',render:(_,v)=>date(v.published_at)},
  {title:'图谱状态',render:(_,v)=><Tag color={v.graph_status==='ready'?'green':v.graph_status==='failed'?'red':'orange'}>{status[v.graph_status]}</Tag>},
- {title:'操作',render:(_,v)=><Button disabled={!!syncing} loading={syncing===v.release_id} onClick={()=>project(v.release_id)}>{v.graph_status==='ready'?'重新同步':'同步图谱'}</Button>}
+ {title:'操作',fixed:'end',width:wide?224:122,render:(_,v)=><div className="release-actions">
+   <Button type="primary" ghost disabled={v.graph_status!=='ready'||syncing===v.release_id} onClick={()=>ask(v)}>问答推荐</Button>
+   <Button disabled={!!syncing} loading={syncing===v.release_id} onClick={()=>project(v.release_id)}>{v.graph_status==='ready'?'重新同步':'同步图谱'}</Button></div>}
  ]}/>
  </section>
+ {asking&&<ReleaseAsk version={asking.release_id} devices={asking.devices} close={()=>ask(undefined)}/>}
  <Modal title="确认发布目录" open={open} onCancel={()=>show(false)} onOk={publish} okText="确认发布" okButtonProps={{disabled:!note.trim()}} confirmLoading={busy}>
  <p>新版本将成为当前目录，包含 {p.Devices} 个商品和 {p.Capabilities} 条能力。历史快照保留，图谱需单独同步。</p>
  <Input.TextArea placeholder="填写发布说明" maxLength={250} value={note} onChange={e=>setNote(e.target.value)}/>

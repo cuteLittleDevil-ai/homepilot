@@ -1,0 +1,59 @@
+package main
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestRecommendInvalidInput(t *testing.T) {
+	h := server{}.routes("127.0.0.1:8090")
+	for _, body := range []string{`{"query":"双击"}`, `{"version":1,"query":" "}`, `{"version":-1,"query":"开关"}`, `{"version":1,"query":"` + strings.Repeat("问", 201) + `"}`} {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8090/api/releases/recommend", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-HomePilot", "admin")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 400 {
+			t.Fatalf("status=%d", w.Code)
+		}
+	}
+}
+
+func TestRecommendPublishedEvidence(t *testing.T) {
+	price := int64(12900)
+	products := []recommendedProduct{
+		{ID: "a", Name: "智能开关", Model: "xiaomi.switch.pro3", SKU: "XMQBKG06LM", Price: &price},
+		{ID: "b", Name: "智能开关", Price: &price},
+		{ID: "c", Name: "智能开关"},
+		{ID: "d", Name: "门锁", Price: &price},
+	}
+	members := map[string][]string{"a": {"double-click", "long-press"}, "b": {"click"}, "c": {"double-click"}, "d": {"double-click"}}
+	for _, tc := range []struct{ q, want string }{
+		{"129 元以内，哪些开关支持双击？", "a"}, {"预算 128.99 元的开关", ""}, {"低于129元的开关", ""},
+		{"开关支持长按和双击", "a"}, {"开关支持双击", "ac"}, {"开关支持单击和双击", ""},
+		{"xiaomi.switch.pro3", "a"}, {"xmqbkg06lm", "a"}, {"xiaomi.switch.unknown", ""},
+	} {
+		got := ""
+		for _, p := range filterProducts(tc.q, products, members) {
+			got += p.ID
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.q, got, tc.want)
+		}
+	}
+	if len(filterProducts("双击", products, map[string][]string{})) != 0 {
+		t.Fatal("matched a capability absent from release")
+	}
+}
+
+func TestRecommendRanking(t *testing.T) {
+	items := []recommendedProduct{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}
+	got := rankProducts(items, []float64{.62, .88, .81, .79})
+	if len(got) != 3 || got[0].ID != "b" || got[2].ID != "d" {
+		t.Fatalf("unexpected order %v", got)
+	}
+	if len(rankProducts([]recommendedProduct{{ID: "a"}}, []float64{.2})) != 0 {
+		t.Fatal("irrelevant product recommended")
+	}
+}

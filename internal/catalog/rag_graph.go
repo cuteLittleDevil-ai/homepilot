@@ -244,3 +244,34 @@ func BuildRAGGraph(ctx context.Context, version int64, snapshot string, raw, has
 	})
 	return err
 }
+
+// ReleaseMembers returns only declaration codes backed by each product's own
+// evidence. Include products with no declarations for name and price searches.
+func ReleaseMembers(ctx context.Context, version int64) (map[string][]string, error) {
+	if version <= 0 {
+		return nil, ErrVersion
+	}
+	driver, err := graphDriver()
+	if err != nil {
+		return nil, err
+	}
+	defer driver.Close(ctx)
+	result, err := neo4j.ExecuteQuery(ctx, driver, "CYPHER 25 "+productEvidence+`
+ OPTIONAL MATCH (m)-[r:DECLARES {version:$v}]->(a:Capability {version:$v}),
+                (m)-[:CITES {version:$v}]->(e:Evidence {version:$v,kind:'capability'})
+ WHERE e.evidenceId=r.evidenceId
+ RETURN m.variantId,collect(DISTINCT last(split(a.capabilityId,'.')))`,
+		map[string]any{"v": version, "snapshot": ""}, neo4j.EagerResultTransformer, neo4j.ExecuteQueryWithDatabase(graphDatabase), neo4j.ExecuteQueryWithReadersRouting())
+	if err != nil {
+		return nil, err
+	}
+	members := make(map[string][]string, len(result.Records))
+	for _, r := range result.Records {
+		id := r.Values[0].(string)
+		members[id] = nil
+		for _, code := range r.Values[1].([]any) {
+			members[id] = append(members[id], code.(string))
+		}
+	}
+	return members, nil
+}
