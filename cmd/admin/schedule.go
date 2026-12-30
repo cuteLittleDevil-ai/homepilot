@@ -139,15 +139,16 @@ func (sc *collectorScheduler) loadLocked() {
 	}
 }
 
-func (sc *collectorScheduler) saveJSON(path string, v any) error {
-	if err := os.MkdirAll(sc.dir, 0700); err != nil {
+func saveJSON(path string, v any) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(sc.dir, ".tmp-*")
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -184,7 +185,7 @@ func (sc *collectorScheduler) updateConfig(cfg scheduleConfig) error {
 	}
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
-	if err := sc.saveJSON(sc.configPath(), cfg); err != nil {
+	if err := saveJSON(sc.configPath(), cfg); err != nil {
 		return err
 	}
 	sc.cfg = cfg
@@ -252,7 +253,7 @@ func (sc *collectorScheduler) trigger(kind string) (collectionRun, error) {
 	if len(sc.runs) > 30 {
 		sc.runs = sc.runs[:30]
 	}
-	_ = sc.saveJSON(sc.runsPath(), sc.runs)
+	_ = saveJSON(sc.runsPath(), sc.runs)
 	sc.mu.Unlock()
 
 	go sc.execute(run.ID, cfg)
@@ -368,7 +369,7 @@ func (sc *collectorScheduler) execute(runID string, cfg scheduleConfig) {
 			break
 		}
 	}
-	_ = sc.saveJSON(sc.runsPath(), sc.runs)
+	_ = saveJSON(sc.runsPath(), sc.runs)
 }
 
 func (s server) getSchedule(c *gin.Context) {

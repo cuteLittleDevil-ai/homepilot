@@ -77,37 +77,48 @@ func (t *recommendationTrace) step(name, detail string) {
 	t.since = now
 }
 
+type recommendationRequest struct {
+	Version int64
+	Query   string
+}
+type recommendationAnswer struct {
+	Version int64                `json:"version"`
+	Trace   recommendationTrace  `json:"trace"`
+	Items   []recommendedProduct `json:"items"`
+	Error   string               `json:"error,omitempty"`
+}
+
 func (s server) recommend(c *gin.Context) {
-	var req struct {
-		Version int64
-		Query   string
-	}
+	var req recommendationRequest
 	if c.ShouldBindJSON(&req) != nil || req.Version <= 0 || strings.TrimSpace(req.Query) == "" || utf8.RuneCountInString(req.Query) > 200 {
 		bad(c, "请选择正式版本并输入 1 至 200 字的问题")
 		return
 	}
+	status, result := s.runRecommendation(c.Request.Context(), req)
+	c.JSON(status, result)
+}
+
+func (s server) runRecommendation(parent context.Context, req recommendationRequest) (int, recommendationAnswer) {
 	start := time.Now()
 	trace := recommendationTrace{since: start, Filters: []filterStep{}}
-	stop := func(status int, name, message string) {
+	stop := func(status int, name, message string) (int, recommendationAnswer) {
 		trace.step(name, message)
 		trace.Steps[len(trace.Steps)-1].Failed = true
 		trace.ServerMS = time.Since(start).Seconds() * 1000
-		c.JSON(status, gin.H{"version": req.Version, "error": message, "trace": trace})
+		return status, recommendationAnswer{Version: req.Version, Trace: trace, Error: message}
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 35*time.Second)
 	defer cancel()
 	rows, err := s.db.Query(ctx, releaseProducts, req.Version)
 	if err != nil {
-		stop(500, "PostgreSQL", "无法读取商品资料。")
-		return
+		return stop(500, "PostgreSQL", "无法读取商品资料。")
 	}
 	defer rows.Close()
 	var products []recommendedProduct
 	for rows.Next() {
 		var p recommendedProduct
 		if err := rows.Scan(&p.ID, &p.Name, &p.Model, &p.SKU, &p.URL, &p.Price, &p.Image); err != nil {
-			stop(500, "PostgreSQL", "无法读取商品资料。")
-			return
+			return stop(500, "PostgreSQL", "无法读取商品资料。")
 		}
 		if strings.HasPrefix(p.Model, "mi-shop:") {
 			p.Model = ""
@@ -115,18 +126,15 @@ func (s server) recommend(c *gin.Context) {
 		products = append(products, p)
 	}
 	if rows.Err() != nil {
-		stop(500, "PostgreSQL", "商品资料读取中断。")
-		return
+		return stop(500, "PostgreSQL", "商品资料读取中断。")
 	}
 	if len(products) == 0 {
-		stop(409, "PostgreSQL", "版本不存在或图谱尚未同步")
-		return
+		return stop(409, "PostgreSQL", "版本不存在或图谱尚未同步")
 	}
 	trace.step("PostgreSQL", fmt.Sprintf("读取 V%d 的 %d 款商品、参考价和图片地址", req.Version, len(products)))
 	members, err := catalog.ReleaseMembers(ctx, req.Version)
 	if err != nil {
-		stop(503, "Neo4j", "无法读取该版本的 Neo4j 图谱，请检查连接后重试。")
-		return
+		return stop(503, "Neo4j", "无法读取该版本的 Neo4j 图谱，请检查连接后重试。")
 	}
 	withMembers := 0
 	for _, p := range products {
@@ -134,8 +142,7 @@ func (s server) recommend(c *gin.Context) {
 			withMembers++
 		}
 		if _, ok := members[p.ID]; !ok {
-			stop(409, "Neo4j", "正式图谱缺少商品，请重新同步该版本。")
-			return
+			return stop(409, "Neo4j", "正式图谱缺少商品，请重新同步该版本。")
 		}
 	}
 	trace.step("Neo4j", fmt.Sprintf("核对 %d 款商品，%d 款有能力声明", len(products), withMembers))
@@ -144,17 +151,14 @@ func (s server) recommend(c *gin.Context) {
 	case ragSlot <- struct{}{}:
 		defer func() { <-ragSlot }()
 	default:
-		stop(429, "检索", "本地检索服务忙，请稍后重试。")
-		return
+		return stop(429, "检索", "本地检索服务忙，请稍后重试。")
 	}
 	snapshot, err := indexSnapshot(ctx, req.Version)
 	if err != nil {
-		stop(503, "正式索引", "无法读取正式索引，请检查本地检索服务。")
-		return
+		return stop(503, "正式索引", "无法读取正式索引，请检查本地检索服务。")
 	}
 	if !lightSnapshot.MatchString(snapshot) {
-		stop(409, "正式索引", "该版本尚无本地索引，请在发布管理中构建。")
-		return
+		return stop(409, "正式索引", "该版本尚无本地索引，请在发布管理中构建。")
 	}
 	trace.Snapshot = snapshot
 	trace.step("正式索引", fmt.Sprintf("锁定 V%d 快照 %s", req.Version, snapshot[:10]))
@@ -162,8 +166,7 @@ func (s server) recommend(c *gin.Context) {
 	trace.step("并行召回", "KG-RAG 保留所有匹配，其他各取前 10。Hybrid 耗时包含 Vector，分项并行执行，不能相加。")
 	pool := trace.fuse(products)
 	if len(pool) == 0 && !slices.ContainsFunc(trace.Recall, func(r recallRoute) bool { return r.Message == "" }) {
-		stop(503, "融合排名", "没有可用的召回结果，请检查各路状态。")
-		return
+		return stop(503, "融合排名", "没有可用的召回结果，请检查各路状态。")
 	}
 	trace.step("RRF 融合", fmt.Sprintf("按商品 ID 去重，得到 %d 款", len(pool)))
 	items := trace.filterProducts(query, pool, members)
@@ -179,14 +182,13 @@ func (s server) recommend(c *gin.Context) {
 		}
 		scores, err := trace.similarities(ctx, texts)
 		if err != nil {
-			stop(503, "BGE · /embed", "本地 BGE 检索服务暂不可用，请稍后重试。")
-			return
+			return stop(503, "BGE · /embed", "本地 BGE 检索服务暂不可用，请稍后重试。")
 		}
 		items = trace.rankProducts(items, scores)
 		trace.step("相关性排序", fmt.Sprintf("%d 款候选，返回 %d 款", trace.Candidates, len(items)))
 	}
 	trace.ServerMS = time.Since(start).Seconds() * 1000
-	c.JSON(200, gin.H{"version": req.Version, "items": items, "trace": trace})
+	return 200, recommendationAnswer{Version: req.Version, Trace: trace, Items: items}
 }
 
 var recommendationFeatures = []struct{ code, label string }{
