@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -50,10 +51,31 @@ func (m *evaluationRunner) history(c *gin.Context) {
 		}
 		reports = append(reports, r)
 	}
+	version, err := strconv.ParseInt(c.DefaultQuery("version", "0"), 10, 64)
+	if err != nil || version < 0 {
+		bad(c, "无效的版本")
+		return
+	}
 	m.mu.Lock()
-	failure := m.failure
-	m.mu.Unlock()
-	c.JSON(200, gin.H{"reports": reports, "error": failure, "revision": evalRevision, "dev": len(evalSets["dev"]), "test": len(evalSets["test"])})
+	defer m.mu.Unlock()
+	result := gin.H{"reports": reports, "error": m.failure, "revision": evalRevision}
+	for split, set := range evalSets {
+		n := len(set)
+		if version > 0 {
+			labels, err := m.readLabels(version, split)
+			if err != nil {
+				fail(c, err)
+				return
+			}
+			for i := range labels {
+				if i >= len(set) {
+					n++
+				}
+			}
+		}
+		result[split] = n
+	}
+	c.JSON(200, result)
 }
 
 func (m *evaluationRunner) stop(c *gin.Context) {
@@ -104,6 +126,8 @@ func (m *evaluationRunner) start(s server, c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// Unlabelled questions must never count as correct empty answers.
+	r.Cases = slices.DeleteFunc(r.Cases, func(q evalCase) bool { return q.Pending })
 	path := filepath.Join(m.dir, r.ID+".json")
 	if err := saveJSON(path, r); err != nil {
 		fail(c, err)

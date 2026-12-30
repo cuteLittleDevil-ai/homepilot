@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -101,4 +102,32 @@ func TestEvalReviewAPI(t *testing.T) {
 	send(strings.ReplaceAll(empty, "true", "false"), 400)
 	send(empty, 200)
 	send(empty, 409)
+
+	pending := `{"revision":"catalog-1","create":true,"source":"ask","query":"A 灯","kind":"能力","difficulty":"简单","gold":[],"pending":true}`
+	send(strings.Replace(pending, "简单", "未知", 1), 400)
+	send(strings.Replace(pending, "[]", `["invalid"]`, 1), 400)
+	send(pending, 200)
+	send(strings.Replace(pending, "A 灯", " a   灯 ", 1), 409)
+	manual := strings.NewReplacer("ask", "manual", "A 灯", "B 灯", "pending", "empty").Replace(pending)
+	send(strings.Replace(manual, `"gold":[],"empty":true`, `"gold":["invalid"]`, 1), 400)
+	send(manual, 200)
+	n := len(evalSets["dev"])
+	check := func(pending bool) {
+		t.Helper()
+		r := evalReport{Version: 2, Split: "dev"}
+		if _, err := m.prepare(&r, nil); err != nil || len(r.Cases) != n+2 || r.Cases[n].Source != "ask" || r.Cases[n].Pending != pending || r.Cases[n+1].Source != "manual" || r.Cases[n+1].ReviewedAt == "" {
+			t.Fatal("custom labels", err)
+		}
+	}
+	check(true)
+	edit := fmt.Sprintf(`{"revision":"catalog-1","index":%d,"query":"A 灯","kind":"能力","difficulty":"简单","gold":[],"empty":true}`, n)
+	send(edit, 200)
+	send(edit, 409)
+	check(false)
+	for _, split := range []string{"dev", "test"} {
+		labels, err := m.readLabels(1, split)
+		if err != nil || len(labels) != 0 {
+			t.Fatal("version isolation", err)
+		}
+	}
 }

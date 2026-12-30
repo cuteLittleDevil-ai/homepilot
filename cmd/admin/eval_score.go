@@ -23,6 +23,9 @@ type evalReport struct {
 	Names     map[string]string `json:"names"`
 }
 type evalCase struct {
+	Source     string       `json:"source,omitempty"`
+	Difficulty string       `json:"difficulty,omitempty"`
+	Pending    bool         `json:"pending,omitempty"`
 	Note       string       `json:"note,omitempty"`
 	ReviewedAt string       `json:"reviewedAt,omitempty"`
 	Query      string       `json:"query"`
