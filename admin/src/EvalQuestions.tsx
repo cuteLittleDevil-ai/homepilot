@@ -94,3 +94,14 @@ export function EvalQuestions({version,split,onSaved}:{version:number;split:stri
   {index!=null&&<Review dataset={data} index={index==='new'?undefined:index} version={version} split={split} close={()=>pick(undefined)} done={target=>{pick(undefined);reload(v=>v+1);onSaved(target)}}/>}
  </section>
 }
+
+export function AddFromAsk({version,query}:{version:number;query:string}){
+ const [open,toggle]=useState(false)
+ const {data,error}=useData<Dataset>(open?casesPath(version,'dev'):'')
+ const close=()=>toggle(false)
+ return <>
+  <Button size="small" onClick={()=>toggle(true)} loading={open&&!data&&!error}>加入评测集</Button>
+  {open&&error&&<Alert type="error" title={error} closable onClose={close}/>}
+  {open&&data&&<Review version={version} split="dev" dataset={data} initialQuery={query.trim()} close={close} done={close}/>}
+ </>
+}

@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import {Alert,Button,Grid,Input,Select,Spin,Tag} from 'antd'
 import {ArrowLeftOutlined,SearchOutlined,PictureOutlined,ExportOutlined,FieldTimeOutlined} from '@ant-design/icons'
+import {AddFromAsk} from './EvalQuestions'
 import {api,useData} from './api'
 
 type Fusion = {id:string; name:string; fusionRank:number; ranks:number[]; rrf:number}
@@ -167,6 +168,7 @@ function AskTest({version,query,edit}:{version:number;query:string;edit:(text:st
       <section className="ask-results">
         <div className="ask-heading"><h3>推荐结果 <Tag color="cyan">V{version}</Tag></h3>
           {!run.error && <span>{run.trace?.candidates} 款候选 · 推荐 {run.items.length} 款</span>}
+          {!run.error&&<AddFromAsk version={version} query={query}/>}
         </div>
         {!run.error && run.trace?.recall?.some(r=>r.message) && <div className="ask-partial">
           {run.trace.recall.filter(r=>r.message).map(r=><div key={r.name}>{r.name} 未参与排名。{r.message}</div>)}
