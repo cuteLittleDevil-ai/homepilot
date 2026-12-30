@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"math"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -81,5 +83,55 @@ func TestRecommendTrace(t *testing.T) {
 	var empty recommendationTrace
 	if len(empty.filterProducts("20元以内的开关", products, nil)) != 0 || empty.Filters[0].After != 0 {
 		t.Fatalf("missing empty stage %v", empty)
+	}
+}
+
+func TestRecommendFusion(t *testing.T) {
+	products := []recommendedProduct{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}
+	tr := recommendationTrace{Recall: []recallRoute{
+		{ids: []string{"a", "b", "a"}}, {ids: []string{"b", "c"}}, {ids: []string{"b"}}, {ids: []string{"c", "b"}},
+	}}
+	got := tr.fuse(products)
+	if len(got) != 3 || len(tr.Fusion) != 3 || tr.Recall[0].Count != 2 || got[0].ID != "b" || got[0].Ranks != [4]int{2, 1, 1, 2} || got[0].FusionRank != 1 || got[2].ID != "a" || got[2].RRF != 1.0/61 {
+		t.Fatalf("incorrect ranks or duplicate: %+v", got)
+	}
+	if math.Abs(got[0].RRF-(2.0/61+2.0/62)) > 1e-12 {
+		t.Fatal(got[0].RRF)
+	}
+	ranked := tr.rankProducts(got, []float64{0.6, 0.61, 0.62})
+	if ranked[0].ID != "b" || ranked[0].Score != 0.6+ranked[0].RRF {
+		t.Fatalf("fusion ignored in final score: %+v", ranked)
+	}
+}
+
+func TestRecommendFusionRejectsUnverifiedHits(t *testing.T) {
+	tr := recommendationTrace{Recall: []recallRoute{
+		{ids: []string{"a", "foreign"}}, {ids: []string{"b"}, Message: "unavailable"}, {ids: []string{"c"}}, {},
+	}}
+	pool := tr.fuse([]recommendedProduct{{ID: "a"}, {ID: "b"}, {ID: "c"}})
+	if len(pool) != 1 || pool[0].ID != "c" || pool[0].Ranks != [4]int{0, 0, 1, 0} || tr.Recall[0].Message == "" || tr.Recall[0].Count != 0 {
+		t.Fatalf("unverified route in pool: %+v", tr)
+	}
+	if got := tr.filterProducts("双击", pool, map[string][]string{"c": {"click"}}); len(got) != 0 {
+		t.Fatal("graph rank bypassed capability requirement")
+	}
+	if got := new(recommendationTrace).fuse([]recommendedProduct{{ID: "never recalled"}}); len(got) != 0 {
+		t.Fatal("unranked product leaked")
+	}
+}
+
+func TestRecommendSnapshotGuard(t *testing.T) {
+	for _, body := range []string{
+		`{"release":1,"snapshot":"current"}`, `{"release":2,"snapshot":"old"}`,
+		`{"release":2,"snapshot":"current","vector":[],"hybrid":[]}`,
+		`{"release":2,"snapshot":"current","vector":[{"doc":{"id":"x"},"version":"a"}],"hybrid":[{"doc":{"id":"x"},"version":"b"}]}`,
+	} {
+		var response map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body), &response); err != nil {
+			t.Fatal(err)
+		}
+		if (server{}).indexRanks(t.Context(), 2, "current", response, make([]recallRoute, 2)) == "" {
+			t.Fatal("unverified snapshot accepted")
+		}
 	}
 }

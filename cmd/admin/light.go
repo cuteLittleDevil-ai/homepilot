@@ -388,18 +388,12 @@ func (s server) lightIncremental(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "快照或商品已变化，请重新预览"})
 		return
 	}
-	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/index?release=%d", ragURL, release), nil)
-	resp, err := ragHTTP.Do(request)
+	snapshot, err := indexSnapshot(ctx, release)
 	if err != nil {
 		c.JSON(503, gin.H{"error": "无法读取当前索引"})
 		return
 	}
-	defer resp.Body.Close()
-	var state struct {
-		Release int64
-		Index   struct{ Snapshot string }
-	}
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&state) != nil || state.Release != release || state.Index.Snapshot != plan.Snapshot {
+	if snapshot != plan.Snapshot {
 		c.JSON(409, gin.H{"error": "本地索引与商品资料不一致，请等待同步或仅构建本地索引后重试"})
 		return
 	}
@@ -409,4 +403,21 @@ func (s server) lightIncremental(c *gin.Context) {
 	}
 	startLight(plan.Snapshot, products, versions, false, plan.Base)
 	c.JSON(202, lightState())
+}
+
+func indexSnapshot(ctx context.Context, release int64) (string, error) {
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/index?release=%d", ragURL, release), nil)
+	resp, err := ragHTTP.Do(request)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var state struct {
+		Release int64
+		Index   struct{ Snapshot string }
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&state) != nil || state.Release != release {
+		return "", fmt.Errorf("invalid index for V%d", release)
+	}
+	return state.Index.Snapshot, nil
 }

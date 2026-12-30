@@ -32,6 +32,7 @@ const releaseProducts = `select d.variant_id,d.display_name,d.model_id,coalesce(
  where d.release_id=$1 and v.graph_status='ready' order by d.variant_id`
 
 type recommendedProduct struct {
+	fusionScore
 	ID         string   `json:"id"`
 	Name       string   `json:"name"`
 	Model      string   `json:"model"`
@@ -59,6 +60,9 @@ type filterStep struct {
 }
 
 type recommendationTrace struct {
+	Recall     []recallRoute        `json:"recall,omitempty"`
+	Fusion     []fusionRow          `json:"fusion,omitempty"`
+	Snapshot   string               `json:"snapshot,omitempty"`
 	Steps      []recommendationStep `json:"steps"`
 	Filters    []filterStep         `json:"filters"`
 	Candidates int                  `json:"candidates"`
@@ -90,7 +94,7 @@ func (s server) recommend(c *gin.Context) {
 		trace.ServerMS = time.Since(start).Seconds() * 1000
 		c.JSON(status, gin.H{"version": req.Version, "error": message, "trace": trace})
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 35*time.Second)
 	defer cancel()
 	rows, err := s.db.Query(ctx, releaseProducts, req.Version)
 	if err != nil {
@@ -136,9 +140,38 @@ func (s server) recommend(c *gin.Context) {
 	}
 	trace.step("Neo4j", fmt.Sprintf("核对 %d 款商品，%d 款有能力声明", len(products), withMembers))
 	query := strings.ToLower(strings.TrimSpace(req.Query))
-	items := trace.filterProducts(query, products, members)
+	select {
+	case ragSlot <- struct{}{}:
+		defer func() { <-ragSlot }()
+	default:
+		stop(429, "检索", "本地检索服务忙，请稍后重试。")
+		return
+	}
+	snapshot, err := indexSnapshot(ctx, req.Version)
+	if err != nil {
+		stop(503, "正式索引", "无法读取正式索引，请检查本地检索服务。")
+		return
+	}
+	if !lightSnapshot.MatchString(snapshot) {
+		stop(409, "正式索引", "该版本尚无本地索引，请在发布管理中构建。")
+		return
+	}
+	trace.Snapshot = snapshot
+	trace.step("正式索引", fmt.Sprintf("锁定 V%d 快照 %s", req.Version, snapshot[:10]))
+	trace.Recall = s.recall(ctx, req.Version, snapshot, query, products)
+	trace.step("并行召回", "KG-RAG 保留所有匹配，其他各取前 10。Hybrid 耗时包含 Vector，分项并行执行，不能相加。")
+	pool := trace.fuse(products)
+	if len(pool) == 0 && !slices.ContainsFunc(trace.Recall, func(r recallRoute) bool { return r.Message == "" }) {
+		stop(503, "融合排名", "没有可用的召回结果，请检查各路状态。")
+		return
+	}
+	trace.step("RRF 融合", fmt.Sprintf("按商品 ID 去重，得到 %d 款", len(pool)))
+	items := trace.filterProducts(query, pool, members)
+	for _, p := range items {
+		trace.Fusion[p.FusionRank-1].Eligible = true
+	}
 	trace.Candidates = len(items)
-	trace.step("条件筛选", fmt.Sprintf("%d 款 → %d 款", len(products), len(items)))
+	trace.step("条件筛选", fmt.Sprintf("%d 款 → %d 款", len(pool), len(items)))
 	if len(items) > 0 {
 		texts := []string{query}
 		for _, p := range items {
@@ -167,8 +200,12 @@ var budgetPattern = regexp.MustCompile(`(?:预算|不超过|最多|上限|低于
 var retailPattern = regexp.MustCompile(`\b[a-z]{2,}[a-z0-9]*[0-9][a-z0-9-]{2,}\b`)
 var productType = regexp.MustCompile(`开关|插座|吸顶灯|台灯|夜灯|灯具|冰箱|电饭煲|洗衣机|扫拖机器人|门锁|窗帘|加湿器|空气净化器|净水器|空调|温湿度计|摄像机|传感器|网关`)
 
+func normalizeQuestion(q string) string {
+	return strings.NewReplacer("双按", "双击", "双击开灯", "双击", "有没有人", "人体存在", "是否有人", "人体存在", "有人经过", "人体移动", "人体感应", "人体移动", "耗电量", "用电量", "调光", "亮度").Replace(q)
+}
+
 func (t *recommendationTrace) filterProducts(q string, products []recommendedProduct, members map[string][]string) []recommendedProduct {
-	q = strings.NewReplacer("双按", "双击", "双击开灯", "双击", "有没有人", "人体存在", "是否有人", "人体存在", "有人经过", "人体移动", "人体感应", "人体移动", "耗电量", "用电量", "调光", "亮度").Replace(q)
+	q = normalizeQuestion(q)
 	items := append([]recommendedProduct{}, products...)
 	// Record the actual elimination order. A product matching several explicit
 	// model, category or capability constraints still receives only one bonus.
@@ -225,7 +262,7 @@ func (t *recommendationTrace) filterProducts(q string, products []recommendedPro
 func (t *recommendationTrace) rankProducts(items []recommendedProduct, scores []float64) []recommendedProduct {
 	for i := range items {
 		items[i].Similarity = scores[i]
-		items[i].Score += scores[i]
+		items[i].Score += scores[i] + items[i].RRF
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Score > items[j].Score })
 	// Avoid filling a short answer with unrelated semantic matches.
