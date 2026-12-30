@@ -357,16 +357,26 @@ type TrialProduct = {id: string; name: string; sku: string; model: string}
 type LightJob = {
   trial?: boolean
   base?: string
+  removed: number; removals: number; restored: number; cached: number; retries: number
+  current?: {name: string; operation: string; chunks: number; extract: number; summary: number; vectors: number; ms: number}
   details?: {name: string; chunks: number; extract: number; summary: number; ms: number; reused: boolean}[]
   phase: string; snapshot: string; running: boolean; error?: string
   total: number; done: number; reused: number; vectors: number; calls: number; nodes: number; edges: number
 }
 const phases: Record<string, string> = {
   prepare: '准备独立图谱', remove: '移除过期证据', insert: '商品分段', extract: 'DeepSeek 抽取', summary: 'DeepSeek 合并摘要',
-  embed: '本地 BGE 向量化', save: '保存商品图谱', complete: '图谱已保存',
+  checkpoint: '保存断点', retry: '等待重试 DeepSeek', embed: '本地 BGE 向量化', save: '保存商品图谱', complete: '图谱已保存',
+}
+
+function lightCount(job: LightJob) {
+  return job.removed < job.removals
+    ? `已清理旧证据 ${job.removed} / ${job.removals} 款`
+    : `已处理 ${job.done} / ${job.total} 款商品`
 }
 
 function LightProgress({job}: {job: LightJob}) {
+  const item = job.current
+  const cleaning = item?.operation === 'remove'
   const complete = !job.running && !job.error && job.phase === 'complete'
   return <section className="rag-panel" aria-live="polite">
     <div className="rag-heading">
@@ -376,17 +386,35 @@ function LightProgress({job}: {job: LightJob}) {
       </Tag>
     </div>
     <div className="rag-score">
-      <b>已处理 {job.done} / {job.total} 款商品</b>
+      <b>{lightCount(job)}</b>
       <span>复用 {job.reused} 款</span>
-      <span>DeepSeek 请求 {job.calls} 次</span>
+      {job.restored > 0 && <span>断点恢复 {job.restored} 款</span>}
+      {job.cached > 0 && <span>复用响应 {job.cached} 次</span>}
+      <span>本次 DeepSeek 请求 {job.calls} 次{job.retries > 0 && `（含重试 ${job.retries} 次）`}</span>
       <span>BGE 编码 {job.vectors} 条</span>
       <span title={job.snapshot}>快照 {job.snapshot.slice(0, 10)}</span>
     </div>
-    <Progress percent={complete ? 100 : Math.min(99, Math.floor(job.done * 100 / job.total))}
+    <Progress percent={complete ? 100 : Math.min(99, Math.floor((job.done + job.removed) * 100 / (job.total + job.removals)))}
       status={job.error ? 'exception' : complete ? 'success' : 'active'} />
     <div className="rag-source">{complete
       ? `已独立保存至 LightRAG ${job.trial ? '试跑图谱' : '本地图谱'}，共 ${job.nodes} 个实体、${job.edges} 条候选关系。${job.trial ? '' : '同一快照下可与 Neo4j 中的 KG-RAG 预览图对比。候选关系尚未发布为业务事实。'}`
-      : '逐款分段、抽取实体和关系、向量化并保存。进度按已保存的商品数计算。'}</div>
+      : job.removed < job.removals ? '先逐款清理旧证据。重建共享实体和关系时也会调用 DeepSeek 合并摘要。'
+      : '逐款分段、抽取实体和关系、向量化并保存。进度按清理和商品处理的总步数计算。'}</div>
+    {item && (job.running || job.error) && <div className="rag-current">
+      <div className="rag-score">
+        <Tag color={job.error ? 'error' : 'processing'}>{job.error ? '中断' : '处理中'}</Tag>
+        <b>{item.name}</b>
+      </div>
+      <div className="rag-source">
+        {cleaning ? '清理旧证据' : '写入商品'}{!['remove', 'insert'].includes(job.phase) && ' · ' + phases[job.phase]}
+        {!cleaning && ` · 约 ${item.chunks} 个分片`}
+      </div>
+      <div className="rag-score">
+        <span>抽取 {item.extract} 次</span><span>合并 {item.summary} 次</span>
+        <b>本款请求 {item.extract + item.summary} 次</b>
+        <span>BGE 编码 {item.vectors} 条</span><span>耗时 {(item.ms / 1000).toFixed(1)} 秒</span>
+      </div>
+    </div>}
     {job.trial && <>
       <p className="rag-source">每款商品的请求数为抽取与合并之和。分片可以复用缓存，合并请求计入触发它的商品。试跑图不参与全量对比。</p>
       {!!job.details?.length && <div className="rag-trial">
@@ -408,7 +436,35 @@ function LightProgress({job}: {job: LightJob}) {
 
 type DeltaPlan = {message: string} | {
   base: string; snapshot: string; signature: string; reused: number; total: number; estimate: number
+  removed: number; removals: number; inserted: number
   changes: {id: string; kind: string; name: string; chunks: number}[]
+}
+
+function DeltaSummary({revision, running}: {revision: number; running?: boolean}) {
+  const {data, error} = useData<DeltaPlan>('rag/light/incremental', revision)
+  if (error) return <span role="status">商品变化暂不可用。{error}</span>
+  if (!data) return <span>正在比对商品与本地图谱…</span>
+  if ('message' in data) return <span>商品变化 · {data.message}</span>
+
+  const added = data.changes.filter(item => item.kind === '新增').length
+  const removed = data.changes.filter(item => item.kind === '移除').length
+  const changed = data.changes.length
+  const total = data.total + removed
+  if (!changed) return <span>商品无变化，无需更新图谱。</span>
+  const incremental = changed * 100 < total * 15
+  const percent = (100 * changed / total).toFixed(1)
+  const rate = percent === '15.0' && incremental ? '略低于 15%' : percent + '%'
+  return <div className="rag-delta">
+    <div className="rag-meta">
+      <strong>商品变化 · {changed} / {total} 款（{rate}）</strong>
+      <span>未变 {data.reused} · 新增 {added} · 更新 {changed - added - removed} · 移除 {removed}</span>
+    </div>
+    <div>
+      <Tag color={incremental ? 'cyan' : 'orange'}>{incremental ? '建议增量构建' : '建议全量构建'}</Tag>
+      仅变化率低于 15% 时推荐增量。{removed > 0 && '对比总数含已移除商品。'}
+      {running && '当前任务继续运行。'}
+    </div>
+  </div>
 }
 
 function DeltaPreview({close, started, light, setLight}: {
@@ -429,14 +485,18 @@ function DeltaPreview({close, started, light, setLight}: {
       setSending(false)
     }
   }
+  const resume = plan && (plan.removed > 0 || plan.inserted > 0)
   return <Modal open title="LightRAG 增量构建预览" width={650} onCancel={close} onOk={submit}
-    okText="确认付费并增量构建" cancelText="关闭" confirmLoading={sending} closable={!sending}
+    okText={resume ? '确认付费并继续' : '确认付费并增量构建'} cancelText="关闭" confirmLoading={sending} closable={!sending}
     cancelButtonProps={{disabled: sending}} okButtonProps={{disabled: !plan || !light || !!failure}}>
     {!data && !error && <p>正在比对商品和已完成的本地图谱…</p>}
     {data && 'message' in data && <Alert type="info" showIcon title={data.message}/>}
     {plan && <>
       <p>快照 {plan.base.slice(0,10)} → {plan.snapshot.slice(0,10)}</p>
-      <p>共 {plan.total} 款，复用 <b>{plan.reused}</b> 款，待抽取 <b>{plan.total-plan.reused}</b> 款。</p>
+      <p>共 {plan.total} 款，复用 <b>{plan.reused}</b> 款，待写入 <b>{plan.total-plan.reused-plan.inserted}</b> 款。</p>
+      {resume && <Alert type="info" showIcon title="已找到匹配的断点"
+        description={`已清理旧证据 ${plan.removed} / ${plan.removals} 款，已写入 ${plan.inserted} 款。确认后从上次未完成的步骤继续。`} />}
+      <p>本次快照的全部变更</p>
       <div style={{maxHeight: '32vh', overflow: 'auto'}}>
         {plan.changes.map(item => <div key={item.id} style={{padding:'8px 0', borderTop:'1px solid #e7edf3', overflowWrap:'anywhere'}}>
           <Tag color={item.kind === '移除' ? 'orange' : 'cyan'}>{item.kind}</Tag>
@@ -445,7 +505,7 @@ function DeltaPreview({close, started, light, setLight}: {
       </div>
       <p>换绑或解除绑定可能同时移除旧文档、新增商城文档。旧图谱会保留。</p>
       <Alert type="warning" showIcon title={`预计抽取约 ${plan.estimate} 个分片，按用量计费`}
-        description="变更商品的名称、型号、规格、商城文本（含 OCR）及相关共享实体摘要可能发送给 DeepSeek。缓存可减少请求，合并摘要可能额外计费。"/>
+        description="变更商品的名称、型号、规格、商城文本（含 OCR）及相关共享实体摘要可能发送给 DeepSeek。网络异常时每个请求最多自动重试 2 次。重试和合并摘要可能额外计费。"/>
       <p><Switch aria-label="允许增量抽取" checked={light} onChange={setLight} disabled={sending}/>　DeepSeek 抽取</p>
     </>}
     {(failure || error) && <Alert type="error" showIcon title={failure || error}/>}
@@ -613,7 +673,7 @@ export function RagLab() {
       {(job?.running || building || job?.error || status.error || progressError) &&
         <Button type="link" size="small" danger={!!(job?.error || status.error || progressError)}
           onClick={() => setManage(true)}>
-          {building ? '正在构建本地索引' : job?.running ? `LightRAG 建图中 · ${job.done} / ${job.total} 款` : '查看索引异常'}
+          {building ? '正在构建本地索引' : job?.running ? `LightRAG · ${lightCount(job)}` : '查看索引异常'}
         </Button>}
     </div>
     <Drawer title="索引与图谱管理" size={760} open={manage} onClose={() => setManage(false)}>
@@ -641,7 +701,8 @@ export function RagLab() {
             onClick={() => setPicking(true)}>选 10 款试跑</Button>
           <Button size="small" loading={buildMode === 'light'}
             disabled={busy || !light || job?.running} onClick={confirmBuild}>全量构建 LightRAG</Button>
-          <span>{job?.running ? '正在建图' : '增量预览免费，确认抽取后按用量计费。'}「开始对比」仅在本地查询。</span>
+          <span>{job?.running ? '正在建图。' : '增量预览免费，确认抽取后按用量计费。'}「开始对比」仅在本地查询。</span>
+          {manage && !building && <DeltaSummary key={job?.running ? 'running' : 'idle'} revision={revision} running={job?.running} />}
         </div>
         {buildMode === 'light' && <Alert type="info" showIcon title="正在构建本地索引，完成后启动 LightRAG 建图…" />}
         {!building && job?.total ? <LightProgress job={job} /> : null}

@@ -75,6 +75,8 @@
 .rag-guide p { margin: 5px 0 0; color: #405770; line-height: 1.65; }
 .rag-guide small { display: block; margin-top: 6px; color: inherit; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .rag-guide { grid-template-columns: 1fr; } }
+.rag-current { display: grid; gap: 8px; padding: 12px; border-radius: 8px; background: #f2f7fb; overflow-wrap: anywhere; }
+.rag-current .rag-score { margin: 0; font-variant-numeric: tabular-nums; }
 .rag-trial { overflow-x: auto; }
 .rag-trial table { width: 100%; min-width: 580px; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .rag-trial th, .rag-trial td { text-align: right; padding: 9px; border-bottom: 1px solid #e7edf3; white-space: nowrap; }
@@ -85,6 +87,10 @@
 .rag-management .rag-index { margin-top: 0; }
 .rag-management .rag-index:first-child { border: 0; padding: 0; }
 .rag-management .rag-index b { width: 100%; font-size: 15px; color: #172b44; }
+.rag-delta { width: 100%; display: grid; gap: 6px; background: #f4f8fb; border-radius: 8px; padding: 10px 12px; line-height: 1.7; }
+.rag-delta .rag-meta { gap: 2px 16px; }
+.rag-delta strong { margin: 0; font-size: 14px; letter-spacing: normal; color: #172b44; }
+.rag-delta .ant-tag { margin-inline-end: 8px; }
 .rag-tools { align-items: center; }
 .rag-lab > .rag-panel { padding: 16px; }
 .rag-grid .rag-panel { padding: 14px 10px 8px; }

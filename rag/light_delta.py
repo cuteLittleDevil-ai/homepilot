@@ -6,6 +6,7 @@ import re
 import sys
 
 from compare import chunks
+from light_checkpoint import latest
 
 ROOT = Path(".rag/light")
 SIZE, OVERLAP = 460, 40
@@ -54,20 +55,29 @@ def plan(products, versions, root=ROOT):
         return {"message": "没有可复用的完整图谱。请先完成一次全量构建。"}
     reused, directory, old, statuses = best
     changes = []
-    estimate = 0
     for p in products:
         key = p["id"]
         if old.get(key) == versions[key]:
             continue
         count = len(range(0, len(content(p)), SIZE - OVERLAP))
-        estimate += count
         changes.append(dict(id=key, name=p["name"], kind="更新" if key in old else "新增", chunks=count))
     for key in sorted(old.keys() - versions.keys()):
         title = statuses[key].get("content_summary", "").split("\n")[0]
         changes.append(dict(id=key, name=title or key, kind="移除", chunks=0))
     signature = json.dumps([directory.name, old, snapshot, versions], sort_keys=True)
+    key = hashlib.sha256(signature.encode()).hexdigest()
+    folder = root / (".resume-" + key)
+    position = latest(folder)
+    removals = sum(item["kind"] != "新增" for item in changes)
+    inserted = max(0, position - removals)
+    if inserted > len(products) - reused:
+        return {"message": "增量断点无效，请检查本地快照。"}
+    writes = [item for item in changes if item["kind"] != "移除"]
+    remaining = sum(item["chunks"] for item in writes[inserted:])
     return dict(base=directory.name, snapshot=snapshot, reused=reused, total=len(products),
-                changes=changes, estimate=estimate, signature=hashlib.sha256(signature.encode()).hexdigest())
+                changes=changes, estimate=remaining, checkpoint=key, removals=removals,
+                signature=hashlib.sha256(f"{key}:{position}".encode()).hexdigest(),
+                removed=min(position, removals), inserted=inserted)
 
 
 if __name__ == "__main__":

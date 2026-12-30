@@ -3,7 +3,10 @@ import logging
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from light_checkpoint import Checkpoint
 
 from light_worker import build, incremental, plan, search
 
@@ -49,6 +52,49 @@ class LightBuildTest(unittest.IsolatedAsyncioTestCase):
         complete.assert_not_awaited()
         self.assertEqual(self.events[-1]["phase"], "embed")
 
+    async def test_resume_eleventh_product(self):
+        root = self.directory
+        source = root / ("b" * 64)
+        products = [dict(self.products[0], id=str(i), name=f"设备{i}") for i in range(12)]
+        versions = {p["id"]: "v1" for p in products}
+
+        async def encode(texts):
+            return [[0.1] * 512 for _ in texts]
+
+        async def extract(messages):
+            name = messages[-1]["content"].split("设备")[-1].split()[0]
+            return f"entity<|#|>商品{name}<|#|>product<|#|>功能描述\n<|COMPLETE|>"
+
+        await build(products[:1], source, extract, encode, self.events.append)
+        (source / "versions.json").write_text(json.dumps({"0": "v1"}))
+        request = dict(plan(products, versions, root), products=products, versions=versions)
+        offline = AsyncMock(side_effect=httpx.ConnectError("offline"))
+        with self.assertRaises(RuntimeError):
+            await incremental(request, offline, encode, self.events.append, root)
+        self.assertEqual(offline.await_count, 3)
+        self.assertEqual(self.events[-1]["retries"], 2)
+        original = Checkpoint.save
+
+        def interrupt(cp, directory, doc_id, removing):
+            if doc_id == "11":
+                raise OSError("interrupted before checkpoint")
+            original(cp, directory, doc_id, removing)
+
+        with patch.object(Checkpoint, "save", interrupt), self.assertRaises(OSError):
+            await incremental(request, extract, encode, self.events.append, root)
+        resume = plan(products, versions, root)
+        self.assertEqual((resume["inserted"], resume["estimate"]), (10, 1))
+        self.assertEqual(plan(products, dict(versions, **{"11": "v2"}), root)["inserted"], 0)
+        self.events.clear()
+        cloud = AsyncMock(side_effect=AssertionError("duplicate request"))
+        await incremental(request, cloud, encode, self.events.append, root)
+        cloud.assert_not_called()
+        self.assertEqual([e["current"]["name"] for e in self.events if e["phase"] == "insert"],
+                         ["设备11 · 双击"])
+        self.assertEqual(self.events[-1]["cached"], 1)
+        self.assertEqual(self.events[-1]["done"], 12)
+        self.assertFalse(list(root.glob(".resume-*")))
+
     async def test_incremental_isolates_updates_and_removals(self):
         root = self.directory
         source = root / ("a" * 64)
@@ -78,10 +124,29 @@ class LightBuildTest(unittest.IsolatedAsyncioTestCase):
         target = root / preview["snapshot"]
         with self.assertRaises(ValueError):
             await incremental(dict(request, base="bad"), extract, encode, self.events.append, root)
+        def stop_after_first(event):
+            if event.get("removed") == 1 and event["phase"] == "remove" and "current" not in event:
+                raise InterruptedError("stop after first removal")
+
+        with self.assertRaises(InterruptedError):
+            await incremental(request, extract, encode, stop_after_first, root)
+        self.assertEqual(plan(products, current, root)["removed"], 1)
         with self.assertRaises(RuntimeError):
             await incremental(request, AsyncMock(return_value=""), encode, self.events.append, root)
         self.assertFalse(target.exists())
+        self.assertTrue(any(e.get("failure") == "DeepSeek ValueError" for e in self.events))
+        self.assertEqual([e["current"]["name"] for e in self.events
+                          if e["phase"] == "remove" and "current" in e], [preview["changes"][2]["name"]])
+        self.assertEqual(plan(products, current, root)["removed"], 2)
+        self.events.clear()
         await incremental(request, extract, encode, self.events.append, root)
+        active = [e["current"] for e in self.events if "current" in e]
+        self.assertEqual([e["current"]["operation"] for e in self.events
+                          if e["phase"] in ("remove", "insert") and "current" in e],
+                         ["insert", "insert"])
+        self.assertTrue(any(item["extract"] and "新版" in item["name"] for item in active))
+        self.assertEqual(self.events[-1]["removed"], 2)
+        self.assertTrue(all("current" not in e for e in self.events if e["phase"] in ("save", "complete")))
         self.assertEqual(self.events[-1]["reused"], 1)
         self.assertEqual(self.events[-1]["calls"], 2)
         self.assertEqual(json.loads((target / "versions.json").read_text()), current)

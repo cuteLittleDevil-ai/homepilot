@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,23 +20,33 @@ import (
 )
 
 type lightDetail struct {
-	Name    string `json:"name"`
-	Chunks  int    `json:"chunks"`
-	Extract int    `json:"extract"`
-	Summary int    `json:"summary"`
-	Ms      int    `json:"ms"`
-	Reused  bool   `json:"reused"`
+	Operation string `json:"operation,omitempty"`
+	Vectors   int    `json:"vectors"`
+	Name      string `json:"name"`
+	Chunks    int    `json:"chunks"`
+	Extract   int    `json:"extract"`
+	Summary   int    `json:"summary"`
+	Ms        int    `json:"ms"`
+	Reused    bool   `json:"reused"`
 }
 
 type lightEvent struct {
-	Details []lightDetail `json:"details,omitempty"`
-	Reused  int           `json:"reused"`
-	Vectors int           `json:"vectors"`
-	Phase   string        `json:"phase"`
-	Done    int           `json:"done"`
-	Calls   int           `json:"calls"`
-	Nodes   int           `json:"nodes"`
-	Edges   int           `json:"edges"`
+	Restored    int           `json:"restored"`
+	Cached      int           `json:"cached"`
+	Retries     int           `json:"retries"`
+	Current     *lightDetail  `json:"current,omitempty"`
+	Removed     int           `json:"removed"`
+	Removals    int           `json:"removals"`
+	Failure     string        `json:"failure,omitempty"`
+	WorkerError string        `json:"workerError,omitempty"`
+	Details     []lightDetail `json:"details,omitempty"`
+	Reused      int           `json:"reused"`
+	Vectors     int           `json:"vectors"`
+	Phase       string        `json:"phase"`
+	Done        int           `json:"done"`
+	Calls       int           `json:"calls"`
+	Nodes       int           `json:"nodes"`
+	Edges       int           `json:"edges"`
 }
 
 type lightStatus struct {
@@ -50,13 +61,20 @@ type lightStatus struct {
 
 var lightJob struct {
 	sync.Mutex
-	status lightStatus
+	status  lightStatus
+	updated time.Time
 }
 
 func lightState() lightStatus {
 	lightJob.Lock()
 	defer lightJob.Unlock()
-	return lightJob.status
+	s := lightJob.status
+	if s.Running && s.Current != nil {
+		item := *s.Current
+		item.Ms += int(time.Since(lightJob.updated).Milliseconds())
+		s.Current = &item
+	}
+	return s
 }
 
 func lightProgress(c *gin.Context) { c.JSON(http.StatusOK, lightState()) }
@@ -76,7 +94,12 @@ func startLight(snapshot string, products, versions json.RawMessage, trial bool,
 		cmd := lightCommand(ctx, input)
 		err := runLight(cmd, func(event lightEvent) {
 			lightJob.Lock()
-			lightJob.status.lightEvent = event
+			if event.WorkerError != "" {
+				lightJob.status.WorkerError = event.WorkerError
+			} else {
+				lightJob.status.lightEvent = event
+				lightJob.updated = time.Now()
+			}
 			lightJob.Unlock()
 		})
 		lightJob.Lock()
@@ -84,9 +107,13 @@ func startLight(snapshot string, products, versions json.RawMessage, trial bool,
 		s := &lightJob.status
 		s.Running = false
 		if err != nil || s.Phase != "complete" || s.Done != s.Total {
+			slog.Error("LightRAG worker failed", "removed", s.Removed, "removals", s.Removals, "failure", s.Failure, "workerError", s.WorkerError, "phase", s.Phase, "done", s.Done, "total", s.Total, "calls", s.Calls, "vectors", s.Vectors, "errorType", fmt.Sprintf("%T", err))
 			s.Error = "建图未完成，请检查本地 BGE、LightRAG 环境与 DeepSeek 服务。已完成的商品可在同一快照重试时复用。"
 			if base != "" {
 				s.Error = "增量更新失败，原图谱已保留。请检查缓存、BGE 和 DeepSeek 服务后重新预览。重试可能产生费用。"
+			}
+			if s.Failure != "" {
+				s.Error = "建图中断（" + s.Failure + "），请检查连接或服务状态。重试可能产生费用。"
 			}
 		} else if !trial {
 			// The worker exits only after publishing versions.json or renaming the

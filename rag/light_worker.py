@@ -1,5 +1,6 @@
 """One isolated LightRAG build. Only structured progress goes to the admin."""
 import asyncio
+import fcntl
 import json
 import logging
 import shutil
@@ -13,7 +14,9 @@ import numpy as np
 from lightrag import LightRAG, QueryParam
 from lightrag.constants import GRAPH_FIELD_SEP
 from lightrag.utils import EmbeddingFunc, Tokenizer
-from openai import AsyncOpenAI
+from openai import APIConnectionError, AsyncOpenAI
+
+from light_checkpoint import Checkpoint, latest
 
 from compare import MODEL
 from light_delta import ROOT, SIZE, OVERLAP, content, plan
@@ -78,41 +81,98 @@ async def search(directory, question, limit, encode):
         await rag.finalize_storages()
 
 
-async def build(products, directory, complete, encode, report, trial=False, changes=None):
+async def build(products, directory, complete, encode, report, trial=False, changes=None, checkpoint=None):
     details = []
     done = calls = reused = vectors = 0
 
+    current = None
+    removals = sum(item["kind"] != "新增" for item in changes or [])
+    position = checkpoint.position if checkpoint else 0
+    removed = min(position, removals)
+    restored = position - removed
+    cached = retries = 0
+    failure = ""
+
+    def begin(item, operation, chunks=0):
+        nonlocal current, started
+        started = monotonic()
+        label = " · ".join(filter(None, [item["name"], item.get("sku") or item.get("model")]))
+        current = dict(name=label, operation=operation, chunks=chunks, extract=0, summary=0,
+                       vectors=0, ms=0, reused=False)
+        if trial:
+            details.append(current)
+
+    started = monotonic()
+
     def step(phase, **extra):
-        if details:
-            if done < len(details):
-                details[-1]["ms"] = round((monotonic() - started) * 1000)
+        if current is not None:
+            current["ms"] = round((monotonic() - started) * 1000)
+            if not trial:
+                extra["current"] = current.copy()
+        if trial:
             extra["details"] = [row.copy() for row in details]
+        if removals:
+            extra.update(removed=removed, removals=removals)
+        if checkpoint:
+            extra.update(restored=restored, cached=cached, retries=retries)
+        if failure:
+            extra["failure"] = failure
         report(dict(phase=phase, done=done, calls=calls, reused=reused, vectors=vectors, **extra))
 
     async def llm(prompt, system_prompt=None, history_messages=None, **kwargs):
-        nonlocal calls
+        nonlocal calls, failure, cached, retries
         messages = [{"role": "system", "content": system_prompt}] if system_prompt else []
         messages.extend(history_messages or [])
         messages.append({"role": "user", "content": prompt})
-        calls += 1
-        # LightRAG 1.5.8 supplies a system prompt for extraction only.
         kind = "extract" if system_prompt else "summary"
-        if trial:
-            details[-1][kind] += 1
-        step(kind)
-        answer = await complete(messages)
-        if not answer or not answer.strip():
-            raise ValueError("empty completion")
+        cache = checkpoint.response(LLM, messages) if checkpoint else None
+        if cache and cache.exists():
+            cached += 1
+            step(kind)
+            return cache.read_text()
+        try:
+            for attempt in range(3 if checkpoint else 1):
+                calls += 1
+                if current is not None:
+                    current[kind] += 1
+                step(kind)
+                try:
+                    answer = await complete(messages)
+                    break
+                except (APIConnectionError, httpx.TransportError):
+                    if not checkpoint or attempt == 2:
+                        raise
+                    retries += 1
+                    step("retry")
+                    await asyncio.sleep(2 ** attempt)
+            if not answer or not answer.strip():
+                raise ValueError("empty completion")
+        except Exception as exc:
+            failure = failure or f"DeepSeek {type(exc).__name__}"
+            step(kind)
+            raise
+
+        if cache:
+            with tempfile.NamedTemporaryFile(mode="w", dir=cache.parent, delete=False) as f:
+                f.write(answer)
+            Path(f.name).replace(cache)
         return answer
 
     async def embed(texts, **kwargs):
-        nonlocal vectors
+        nonlocal vectors, failure
         step("embed")
-        batch = np.asarray(await encode(texts), dtype=np.float32)
-        if batch.shape != (len(texts), 512) or not np.isfinite(batch).all():
-            raise ValueError("invalid embedding")
-        vectors += len(batch)
-        return batch
+        try:
+            batch = np.asarray(await encode(texts), dtype=np.float32)
+            if batch.shape != (len(texts), 512) or not np.isfinite(batch).all():
+                raise ValueError("invalid embedding")
+            vectors += len(batch)
+            if current is not None:
+                current["vectors"] += len(batch)
+            return batch
+        except Exception as exc:
+            failure = failure or f"BGE {type(exc).__name__}"
+            step("embed")
+            raise
 
     step("prepare")
     await embed(["智能开关"])
@@ -123,34 +183,49 @@ async def build(products, directory, complete, encode, report, trial=False, chan
     try:
         changed = set()
         if changes is not None:
-            for item in changes:
-                changed.add(item["id"])
-                if item["kind"] != "新增":
-                    step("remove")
-                    result = await rag.adelete_by_doc_id(item["id"])
-                    if result.status != "success":
-                        raise RuntimeError("document removal failed")
+            changed = {item["id"] for item in changes}
+            pending = [item for item in changes if item["kind"] != "新增"]
+            for item in pending[removed:]:
+                begin(item, "remove")
+                step("remove")
+                result = await rag.adelete_by_doc_id(item["id"])
+                if result.status != "success":
+                    raise RuntimeError("document removal failed")
+                if checkpoint:
+                    step("checkpoint")
+                    checkpoint.save(directory, item["id"], True)
+                removed += 1
+                current = None
+                step("remove")
+        written = 0
         for product in products:
-            if trial:
-                started = monotonic()
-                label = " · ".join(filter(None, [product["name"], product.get("sku") or product.get("model")]))
-                details.append(dict(name=label, chunks=0, extract=0, summary=0, ms=0, reused=False))
             doc_id = product["id"]
             status = await rag.doc_status.get_by_id(doc_id)
             was_processed = bool(status and status["status"] == "processed")
-            if changes is not None and was_processed != (doc_id not in changed):
+            resumed = doc_id in changed and written < restored
+            if doc_id in changed:
+                written += 1
+            if changes is not None and was_processed != (doc_id not in changed or resumed):
                 raise RuntimeError("unexpected document state")
             if not was_processed:
+                text = content(product)
+                begin(product, "insert", len(range(0, len(text), SIZE - OVERLAP)))
                 step("insert")
-                await rag.ainsert(content(product), ids=[doc_id], file_paths=[doc_id])
+                await rag.ainsert(text, ids=[doc_id], file_paths=[doc_id])
                 status = await rag.doc_status.get_by_id(doc_id)
                 if not status or status["status"] != "processed":
                     raise RuntimeError("document failed")
-            else:
+                if checkpoint:
+                    step("checkpoint")
+                    checkpoint.save(directory, doc_id, False)
+            elif not resumed:
                 reused += 1
+                if trial:
+                    begin(product, "reuse")
             if trial:
                 details[-1].update(chunks=status["chunks_count"], reused=was_processed,
                                    ms=round((monotonic() - started) * 1000))
+            current = None
             done += 1
             step("save")
         graph = rag.chunk_entity_relation_graph
@@ -179,14 +254,24 @@ async def incremental(request, complete, encode, report, root=ROOT):
     preview = plan(products, versions, root)
     if preview.get("base") != request["base"] or preview.get("snapshot") != request["snapshot"]:
         raise ValueError("snapshot changed")
-    # Never point the SDK at the original graph for a write. Publish by rename
-    # only after all graph, vector and evidence files have been finalized.
-    with tempfile.TemporaryDirectory(dir=root, prefix=".increment-") as staging:
-        directory = Path(staging) / "graph"
-        shutil.copytree(root / preview["base"], directory)
-        await build(products, directory, complete, encode, report, changes=preview["changes"])
-        (directory / "versions.json").write_text(json.dumps(versions))
-        directory.rename(root / preview["snapshot"])
+    folder = root / (".resume-" + preview["checkpoint"])
+    folder.mkdir(mode=0o700, exist_ok=True)
+    target = root / preview["snapshot"]
+    with (folder / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if target.exists():
+            raise ValueError("snapshot already published")
+        position = latest(folder)
+        checkpoint = Checkpoint(folder, position)
+        source = folder / str(position) if position else root / preview["base"]
+        with tempfile.TemporaryDirectory(dir=root, prefix=".increment-") as staging:
+            directory = Path(staging) / "graph"
+            shutil.copytree(source, directory)
+            await build(products, directory, complete, encode, report,
+                        changes=preview["changes"], checkpoint=checkpoint)
+            (directory / "versions.json").write_text(json.dumps(versions))
+            directory.rename(target)
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 async def main():
@@ -238,4 +323,8 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except Exception as exc:
+        print("progress " + json.dumps({"workerError": type(exc).__name__}), flush=True)
+        sys.exit(1)
