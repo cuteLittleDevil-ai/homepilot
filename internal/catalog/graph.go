@@ -66,20 +66,25 @@ func Sync(ctx context.Context, db *pgxpool.Pool, version int64) (GraphCounts, er
 		if err != nil {
 			return err
 		}
+		// Shared specifications have one evidence node but a citation and declaration per product.
 		var models, edges, sources []map[string]any
-		err = tx.QueryRow(ctx, `select
+		err = tx.QueryRow(ctx, `with declarations as (
+   select i.variant_id,c.* from catalog.device_capabilities c join catalog.device_identifiers i using(release_id,spec_urn)
+   where c.release_id=$1 and i.namespace='miot'
+ ) select
    (select json_agg(t) from (select variant_id id,model_id model,display_name name,brand,coalesce(retail_model,'') sku,evidence_id evidence
     from catalog.devices where release_id=$1)t),
-   (select json_agg(t) from (select i.variant_id id,c.spec_urn spec,siid::text,member_kind kind,iid::text,
+   (select json_agg(t) from (select c.variant_id id,c.spec_urn spec,siid::text,member_kind kind,iid::text,
     service_code||'.'||member_kind||'.'||member_code code,access,c.evidence_id evidence
-    from catalog.device_capabilities c join catalog.device_identifiers i using(release_id,spec_urn)
-    where c.release_id=$1 and i.namespace='miot')t),
-   (select json_agg(t) from (select batch_id id,evidence_id evidence,url,source_kind kind,locator from catalog.evidence where release_id=$1 and source_kind<>'price_quote')t),
+    from declarations c)t),
+   (select json_agg(t) from (select coalesce(d.variant_id,e.batch_id) id,e.evidence_id evidence,e.url,e.source_kind kind,e.locator
+    from catalog.evidence e left join declarations d using(evidence_id)
+    where e.release_id=$1 and e.source_kind<>'price_quote')t),
    (select count(*) from catalog.devices where release_id=$1),
    (select count(distinct brand) from catalog.devices where release_id=$1),
    (select count(distinct (service_code,member_kind,member_code)) from catalog.device_capabilities where release_id=$1),
    (select count(*) from catalog.evidence where release_id=$1 and source_kind<>'price_quote'),
-   (select count(*) from catalog.device_capabilities where release_id=$1)`, id).Scan(&models, &edges, &sources, &result.Models, &result.Brands, &result.Capabilities, &result.Evidence, &result.Declarations)
+   (select count(*) from declarations)`, id).Scan(&models, &edges, &sources, &result.Models, &result.Brands, &result.Capabilities, &result.Evidence, &result.Declarations)
 		if err != nil {
 			return err
 		}
@@ -156,7 +161,7 @@ func project(ctx context.Context, id int64, models, edges, sources []map[string]
 		if err != nil {
 			return false, err
 		}
-		for i, n := range []int64{expected.Models, expected.Brands, expected.Capabilities, expected.Evidence, expected.Declarations, expected.Evidence, expected.Models} {
+		for i, n := range []int64{expected.Models, expected.Brands, expected.Capabilities, expected.Evidence, expected.Declarations, int64(len(sources)), expected.Models} {
 			if r.Values[i] != n {
 				return false, fmt.Errorf("graph count mismatch at %d", i)
 			}

@@ -1,11 +1,14 @@
 package catalog
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cuteLittleDevil-ai/homepilot/internal/miot"
 )
 
 func TestIsolatedCorrectDuplicateSKU(t *testing.T) {
@@ -133,5 +136,79 @@ func TestIsolatedStandaloneShopProductIsPublishable(t *testing.T) {
 	}
 	if after.Devices != before.Devices+2 || after.shopDevices != before.shopDevices+2 || after.Capabilities != before.Capabilities || after.Conflict != before.Conflict || !after.Changed {
 		t.Fatalf("unexpected standalone shop preview: %+v (before %+v)", after, before)
+	}
+}
+
+func TestIsolatedPublishModelAssociations(t *testing.T) {
+	if os.Getenv("HOMEPILOT_ISOLATED") != "1" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	t.Chdir("../..")
+	ctx := t.Context()
+	db, err := Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	preview := func() Preview {
+		t.Helper()
+		p, err := Plan(ctx, tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	before := preview()
+	insert := func(batch, key, kind, status, url string, value any) {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec(ctx, `insert into catalog.collection_items
+ (batch_id,item_key,item_kind,review_status,source_url,captured_at,payload,content_hash)
+ values($1,$2,$3,$4,$5,now(),$6,$7)`, batch, key, kind, status, url, raw, hash(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const batch = "miot-association-test"
+	d := miot.Device{Type: "urn:miot-spec-v2:device:switch:99101", Model: "test.switch.publish", Status: "released", Version: 1, Timestamp: 1}
+	insert(batch, d.Type, "device", "pending", origin+"instances?status=all", d)
+	edge := miot.Edge{Kind: "DECLARES", SIID: 2, Service: "urn:miot-spec-v2:service:switch:1", MemberKind: "property", Member: miot.Member{IID: 1, Type: "urn:miot-spec-v2:property:on:1", Format: "bool", Access: []string{"read"}}}
+	insert(batch, d.Type+"/2/property/1", "capability", "pending", origin+"instance?type="+d.Type, edge)
+	edge.IID, edge.Access = 2, nil
+	insert(batch, d.Type+"/2/property/2", "capability", "pending", origin+"instance?type="+d.Type, edge)
+	for _, name := range []string{"auto", "manual", "pending", "revoked"} {
+		shop := "mi-shop-test-" + name
+		product, link := "approved", "pending"
+		if name == "pending" {
+			product = "pending"
+		}
+		if name == "revoked" {
+			link = "revoked"
+		}
+		insert(shop, "product", "shop_product", product, "https://example.org", map[string]any{"Confirmed": true, "Brand": "test", "Name": name, "SKU": shop})
+		insert(shop, "auto-model", "auto_model", link, "https://example.org", map[string]any{"model": d.Model, "manual": name == "manual"})
+	}
+	after := preview()
+	if after.Devices != before.Devices+3 || after.associations != before.associations+2 || after.Capabilities != before.Capabilities+1 || after.Conflict != before.Conflict || !after.Changed {
+		t.Fatalf("unexpected deltas: devices %d, associations %d, capabilities %d", after.Devices-before.Devices, after.associations-before.associations, after.Capabilities-before.Capabilities)
+	}
+	var shops []string
+	if err := tx.QueryRow(ctx, eligible+`select array_agg(batch_id order by batch_id) from associations where spec_batch=$2`, after.technical, batch).Scan(&shops); err != nil || !slices.Equal(shops, []string{"mi-shop-test-auto", "mi-shop-test-manual"}) {
+		t.Fatalf("unexpected associations %v: %v", shops, err)
+	}
+	if _, err := tx.Exec(ctx, `update catalog.collection_items set review_status='rejected' where batch_id=$1 and item_kind='device'`, batch); err != nil {
+		t.Fatal(err)
+	}
+	rejected := preview()
+	if rejected.associations != before.associations || rejected.Capabilities != before.Capabilities || rejected.Token == after.Token {
+		t.Fatal("rejected specification remained eligible or preview did not expire")
 	}
 }

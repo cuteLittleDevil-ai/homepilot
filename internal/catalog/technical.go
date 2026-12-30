@@ -93,7 +93,7 @@ func declarations(ctx context.Context, db reader, batch string, visit func(decla
  d.source_url,d.content_hash,d.review_status,d.payload
  from catalog.collection_items c join catalog.collection_items d using(batch_id)
  where c.item_kind='capability' and c.review_status in ('pending','approved')
- and d.item_kind='device' and (($1='' and d.review_status='approved') or c.batch_id=$1)
+ and d.item_kind='device' and (($1='' and d.review_status in ('approved','pending')) or c.batch_id=$1)
  and d.item_key=split_part(c.item_key,'/',1)`, batch)
 	if err != nil {
 		return err
