@@ -2,12 +2,11 @@ import {useEffect,useState} from 'react'
 import {Alert,Button,Collapse,Empty,Progress,Segmented,Select,Spin,Tag} from 'antd'
 import {CaretRightOutlined} from '@ant-design/icons'
 import {api,date,useData} from './api'
-import {EvalQuestions} from './EvalQuestions'
-import './evaluations.css'
+import {EvalQuestions,sourceName,type Question as EvalQuestion} from './EvalQuestions'
 
 type Metric={name:string;k:number;recall:number;hit:number;p50:number;p95:number;positive:number;emptyCorrect:number;violations:number;notes:number}
 type Result={ids:string[];matches:number;ms:number;note?:string}
-type Question={reviewedAt?:string;note?:string;query:string;kind:string;gold:string[];results?:Result[]}
+type Question=EvalQuestion&{results?:Result[]}
 type Report={
  id:string;status:'running'|'complete'|'failed'|'cancelled';error?:string;started:string;elapsedMs:number
  version:number;snapshot:string;split:string;revision:string;done:number;cases:Question[];metrics:Metric[];names:Record<string,string>
@@ -44,7 +43,7 @@ function ScoreTable({report:r}:{report:Report}){
 function Details({q,r}:{q:Question;r:Report}){
  const chips=(ids:string[],ranked:boolean)=>ids.length?ids.map((id,i)=><Tag key={id} title={id} color={!ranked?'default':q.gold.includes(id)?'cyan':'orange'}>{ranked?'#'+(i+1)+' ':''}{r.names[id]}</Tag>):'无'
  return <div className="eval-detail">
-  <small>{q.reviewedAt?'人工已审 · '+date(q.reviewedAt):'规则生成 · 待审核'} {q.note}</small>
+  <small>{sourceName(q)} · {q.difficulty&&q.difficulty+' · '}{q.reviewedAt?'人工已审 · '+date(q.reviewedAt):'待审核'} {q.note}</small>
   <div><b>参考商品</b><span>{chips(q.gold,false)}</span></div>
   {q.results?.map((x,i)=><div key={i}><b>{r.metrics[i].name}<small>{x.note?'未参与':ms(x.ms)}</small></b>
    <span>{x.note||chips(x.ids,true)}</span></div>)}
@@ -106,7 +105,7 @@ export function Evaluations(){
   let live=true,timer:number
   async function poll(){
    try{
-    const data=await api<History>('evaluations')
+    const data=await api<History>('evaluations?version='+(version??0))
     if(!live)return
     show(data);setPollError('')
     if(!data.reports.some(r=>r.status==='running'))return
@@ -115,7 +114,7 @@ export function Evaluations(){
   }
   void poll()
   return ()=>{live=false;clearTimeout(timer)}
- },[refresh])
+ },[refresh,version])
  const reports=history?.reports??[]
  const active=reports.find(r=>r.status==='running')
  const report=reports.find(r=>r.id===chosen)??reports[0]
@@ -143,7 +142,7 @@ export function Evaluations(){
    {problem&&<Alert type="error" title={problem}/>}
   </section>
   <Segmented className="eval-tabs" options={[{label:'题目与答案',value:'cases'},{label:'报告与历史',value:'results'}]} value={view} onChange={change}/>
-  {view==='cases' ? version ? <EvalQuestions key={version+'-'+split} version={version} split={split}/> : <Empty description="请先同步正式图谱"/> : report?<><div className="eval-line"><b>最近记录 · {reports.length}</b>
+  {view==='cases' ? version ? <EvalQuestions key={version+'-'+split} version={version} split={split} onSaved={target=>{setSplit(target);reload(x=>x+1)}}/> : <Empty description="请先同步正式图谱"/> : report?<><div className="eval-line"><b>最近记录 · {reports.length}</b>
    <Select aria-label="历史评测" value={report.id} onChange={choose} options={reports.map(r=>({value:r.id,label:date(r.started)+' · V'+r.version+' · '+setName(r.split)+' · '+labels[r.status]}))}/>
   </div><ReportView key={report.id} r={report}/></>:history&&<section className="panel"><Empty description="还没有评测记录，可先运行开发集建立基线。"/></section>}
  </div>

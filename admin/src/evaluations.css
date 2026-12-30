@@ -25,6 +25,7 @@
 .eval-detail small { display:block; }
 .eval-question .ant-tag,.eval-detail .ant-tag { white-space:normal; margin:3px 6px 2px 0; overflow-wrap:anywhere; max-width:100%; }
 .eval-editor { margin-top:14px; }
+.eval-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 .eval-evidence { overflow:auto; max-height:25vh; font-size:13px; padding:10px; background:#f4f7fa; border-radius:8px; }
 .eval-evidence>div+div { margin-top:10px; }
 @media(max-width:760px){
