@@ -20,19 +20,31 @@ type GraphQuery struct {
 
 // Only declarations backed by a citation from the same model and snapshot count.
 // Model lookup keeps a known product even when the requested declaration is absent.
+// A published model cites its binding or shop record. Only preview evidence
+// carries the vector index digest and snapshot locator.
+const productEvidence = `
+ MATCH (m:Model {version:$v})-[:CITES {version:$v}]->(p:Evidence {version:$v})
+ WHERE ($v>0 AND p.kind IN ['binding','shop_product'])
+    OR ($v<0 AND p.kind='rag-product' AND p.locator=$snapshot)`
+
 const modelLookup = `CYPHER 25
- MATCH (m:Model {version:$v})-[:CITES {version:$v}]->(p:Evidence {version:$v,kind:'rag-product',locator:$snapshot})
- WHERE toLower(m.modelId)=$model
+` + productEvidence + `
+ WITH m,p WHERE toLower(m.modelId)=$model
  OPTIONAL MATCH (m)-[r:DECLARES {version:$v}]->(a:Capability {version:$v}),
  (m)-[:CITES {version:$v}]->(e:Evidence {version:$v,kind:'capability'})
  WHERE e.evidenceId=r.evidenceId AND (size($codes)=0 OR last(split(a.capabilityId,'.')) IN $codes)
  WITH m,p,a,e,r ORDER BY a.capabilityId,r.siid,r.iid
  WITH m,p,collect(CASE WHEN e IS NULL THEN null ELSE {capability:a.capabilityId,key:e.locator,url:e.url} END) AS edges,
  head([i IN range(0,size($hybrid)-1) WHERE $hybrid[i]=m.variantId | i+1]) AS hybridRank
- RETURN p.evidenceId AS digest,m.variantId AS id,m.name AS name,m.modelId AS model,p.url AS url,edges,hybridRank
+ RETURN p.evidenceId AS digest,m.variantId AS id,m.name AS name,m.modelId AS model,m.sku AS sku,p.url AS url,edges,hybridRank
  ORDER BY size(edges) DESC, hybridRank ASC, id ASC LIMIT $limit`
 
 func CapabilityPaths(ctx context.Context, version int64, snapshot string, q GraphQuery, begin func(string)) ([]map[string]any, error) {
+	if version > 0 {
+		// Hybrid ranks belong to the collection snapshot, never a published release.
+		q.Hybrid = []string{}
+		snapshot = ""
+	}
 	begin("driver")
 	driver, err := graphDriver()
 	if err != nil {
@@ -45,7 +57,7 @@ func CapabilityPaths(ctx context.Context, version int64, snapshot string, q Grap
 	rows, err := neo4j.ExecuteRead(ctx, session, func(tx neo4j.ManagedTransaction) ([]map[string]any, error) {
 		begin("snapshot")
 		defer begin("finish")
-		ready, err := tx.Run(ctx, `CYPHER 25 MATCH (e:Evidence {version:$v,kind:'rag-product',locator:$snapshot}) RETURN e LIMIT 1`, map[string]any{"v": version, "snapshot": snapshot})
+		ready, err := tx.Run(ctx, `CYPHER 25 `+productEvidence+` RETURN p LIMIT 1`, map[string]any{"v": version, "snapshot": snapshot})
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +79,11 @@ func CapabilityPaths(ctx context.Context, version int64, snapshot string, q Grap
 			begin("records")
 			rows := make([]map[string]any, 0, q.Limit)
 			for res.Next(ctx) {
-				rows = append(rows, res.Record().AsMap())
+				row := res.Record().AsMap()
+				if version > 0 {
+					delete(row, "digest")
+				}
+				rows = append(rows, row)
 			}
 			return rows, res.Err()
 		}
@@ -91,7 +107,10 @@ func CapabilityPaths(ctx context.Context, version int64, snapshot string, q Grap
 					continue
 				}
 				ids = append(ids, code)
-				shared[code] = map[string]any{"key": edge["key"], "url": edge["url"], "id": seed["id"], "digest": seed["digest"]}
+				shared[code] = map[string]any{"key": edge["key"], "url": edge["url"], "id": seed["id"]}
+				if version < 0 {
+					shared[code]["digest"] = seed["digest"]
+				}
 			}
 		}
 		if len(ids) == 0 {
@@ -121,13 +140,13 @@ const capabilityLookup = `CYPHER 25
  OR ($model<>'' AND toLower(m.modelId)<>$model AND a.capabilityId IN $shared)
  MATCH (m)-[:CITES {version:$v}]->(e:Evidence {version:$v,kind:'capability'})
  WHERE e.evidenceId = r.evidenceId
- MATCH (m)-[:CITES {version:$v}]->(p:Evidence {version:$v,kind:'rag-product',locator:$snapshot})
+` + productEvidence + `
  WITH m,p, CASE WHEN $model='' THEN last(split(a.capabilityId,'.')) ELSE a.capabilityId END AS code, a,r,e ORDER BY a.capabilityId,r.siid,r.iid
  WITH m,p,code,head(collect({capability:a.capabilityId,key:e.locator,url:e.url})) AS edge
  ORDER BY code
  WITH m,p,collect(edge) AS edges,
  head([i IN range(0,size($hybrid)-1) WHERE $hybrid[i]=m.variantId | i+1]) AS hybridRank
- RETURN p.evidenceId AS digest,m.variantId AS id,m.name AS name,m.modelId AS model,edges,hybridRank
+ RETURN p.evidenceId AS digest,m.variantId AS id,m.name AS name,m.modelId AS model,m.sku AS sku,p.url AS url,edges,hybridRank
  ORDER BY size(edges) DESC, hybridRank ASC, id ASC LIMIT $limit`
 
 var ErrPreviewMissing = errors.New("preview snapshot not built")

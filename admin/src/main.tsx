@@ -176,7 +176,7 @@ const pages = [
     id: 'rag',
     title: 'RAG 实验室',
     icon: ExperimentOutlined,
-    hint: '用同一批商品对比 KG-RAG、LightRAG、纯向量与混合检索',
+    hint: '用同一问题对比 KG-RAG、LightRAG、纯向量与混合检索',
     view: (rev: number) => <RagLab key={rev} />,
   },
 ]

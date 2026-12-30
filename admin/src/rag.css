@@ -153,3 +153,12 @@
   .rag-matrix thead th { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
   .rag-matrix button { height: 34px; }
 }
+
+.rag-sources { margin-bottom: 14px; color: #52677d; }
+.rag-sources label { color: #172b44; font-weight: 600; }
+.rag-matrix thead small { color: #52677d; font-weight: 400; }
+@media (max-width: 700px) {
+  .rag-sources { gap: 6px; }
+  .rag-sources .ant-select { flex: 1; min-width: 185px; }
+  .rag-sources > span { flex-basis: 100%; }
+}

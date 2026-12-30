@@ -24,7 +24,9 @@ type Hit = {
   bmScore: number | null
   rrf: number
 }
+type Release = {release_id: number; graph_status: string; is_current: boolean; devices: number}
 type GraphHit = {
+  sku?: string
   id: string; name: string; model: string; hybridRank: number | null
   url?: string
   edges: { capability: string; key: string; url: string; source?: { key: string; url: string } }[]
@@ -87,6 +89,7 @@ function ExampleResult({example, result}: {example: typeof examples[number]; res
   }
   const top = result.graph?.rows?.[0]
   const route = result.graphTrace?.route
+  if (top && route === 'related' && Number(result.graph.version) > 0) return <>正式版 V{result.graph.version} 中，首位 {top.model} 与原型号共享 {top.edges.length} 项能力。</>
   if (top && route === 'related') return <>首位 {top.model} 与原型号共享 {top.edges.length} 项能力，
     {top.hybridRank ? '在 Hybrid 排第 ' + top.hybridRank + ' 名' : '未出现在本次 Hybrid 结果中'}。</>
   if (top && route === 'combined') {
@@ -151,6 +154,12 @@ const capabilityNames: Record<string, string> = {
 const memberCode = (id: string) => id.split('.').pop()!
 const capabilityName = (id: string) => capabilityNames[memberCode(id)] ?? memberCode(id)
 
+function sourceLabel(result: Result, key: Method) {
+  return key === 'graph' && Number(result.graph?.version) > 0
+    ? '正式版 V' + result.graph.version
+    : '采集预览 · ' + result.snapshot.slice(0, 10)
+}
+
 function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
   const route = result.graphTrace?.route
   const grouped = new Map<string, GraphHit['edges']>()
@@ -167,7 +176,7 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
   const evidence = [...grouped].map(([code, edges]) => <details key={code} className="rag-declaration" open={grouped.size <= 3}>
       <summary>{code}{edges.length > 1 && ' · ' + edges.length + ' 条'}</summary>
       {edges.map(edge => <div key={edge.key} className="rag-edge">
-        <small>预览版 {result.graph.version}</small>
+        <small>{sourceLabel(result, 'graph')}</small>
         {edge.source && <>
           {edge.source.url.startsWith('https://') && <a href={edge.source.url} target="_blank" rel="noreferrer">起始型号规格 ↗</a>}
           <small>{edge.source.key}</small>
@@ -192,7 +201,7 @@ function DeclarationList({row, result}: {row: GraphHit; result: Result}) {
         ? grouped.size + ' 项能力 · ' + row.edges.length + ' 条声明'
         : route === 'related' ? '共享 ' + grouped.size + ' 项能力'
         : '能力匹配 ' + (requested.length - missing.length) + ' / ' + requested.length}</Tag>
-      {row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'}
+      {Number(result.graph.version) > 0 ? sourceLabel(result, 'graph') : row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'}
     </div>
     <div className="rag-source">{row.model}
       {row.url?.startsWith('https://') && <a href={row.url} target="_blank" rel="noreferrer">商品来源 ↗</a>}
@@ -218,12 +227,13 @@ type Column = {key: Method; caption: string; time: string; info?: string; cards:
 
 function resultColumns(result: Result): Column[] {
   const {graph, graphTrace, light, timing} = result
+  const published = Number(graph?.version) > 0
   const kg = graph?.rows ?? []
   const semantic = light?.rows ?? []
   const ranks = new Map(kg.map((row, i) => [row.id, i + 1]))
   const overlap = semantic.filter(row => ranks.has(row.id)).length
-  function models(row: {id: string; sku?: string; model?: string}) {
-    const source = result.sources?.[row.id]
+  function models(row: {id: string; sku?: string; model?: string}, released = false) {
+    const source = released ? undefined : result.sources?.[row.id]
     const sku = source?.sku || row.sku
     const model = source?.model || row.model
     // The catalog uses a numeric goods ID when no MIoT model is linked.
@@ -247,8 +257,8 @@ function resultColumns(result: Result): Column[] {
       time: graphTrace?.status === 'skipped' ? '跳过查询' : (timing.graphMs ?? 0).toFixed(1) + ' ms',
       info: graph ? graph.message : '请重启管理后台以启用 KG-RAG。',
       cards: kg.map(row => ({
-        id: row.id, name: row.name, models: models(row),
-        metric: ({auto: '自动关联 · ', manual: '手动关联 · '}[result.sources?.[row.id]?.association?.mode ?? ''] ?? '') + row.edges.length + ' 条声明 · ' + (row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'),
+        id: row.id, name: row.name, models: models(row, published),
+        metric: published ? row.edges.length + ' 条声明' : ({auto: '自动关联 · ', manual: '手动关联 · '}[result.sources?.[row.id]?.association?.mode ?? ''] ?? '') + row.edges.length + ' 条声明 · ' + (row.hybridRank ? 'Hybrid #' + row.hybridRank : '图谱补充'),
         detail: <>
           <p className="rag-source">{graph.model} {result.capabilities.map(capabilityName).join('、')} · 能力声明仅证明接口存在，设备兼容性未知。</p>
           <DeclarationList row={row} result={result} />
@@ -278,7 +288,7 @@ function resultColumns(result: Result): Column[] {
 
 type Selection = {method: Method; card: Card}
 
-function RankMatrix({columns, select}: {columns: Column[]; select: (value: Selection) => void}) {
+function RankMatrix({columns, select, result}: {result: Result; columns: Column[]; select: (value: Selection) => void}) {
   type Product = {id: string; name: string; best: number; ranks: Map<Method, number>}
   const products = new Map<string, Product>()
   for (const {key, cards} of columns) {
@@ -298,7 +308,7 @@ function RankMatrix({columns, select}: {columns: Column[]; select: (value: Selec
       <table aria-label="商品排名矩阵">
         <thead><tr>
           <th scope="col">商品 · {rows.length} 款</th>
-          {columns.map(({key}) => <th scope="col" key={key}>{methods[key]}</th>)}
+          {columns.map(({key}) => <th scope="col" key={key}>{methods[key]}<br/><small>{sourceLabel(result, key)}</small></th>)}
         </tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}>
           <th scope="row">{row.name}</th>
@@ -322,14 +332,17 @@ function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Re
   const columns = resultColumns(result).filter(column => visible.includes(column.key))
   const [active, setActive] = useState<string>()
   return <>
-    {matrix ? <RankMatrix columns={columns} select={select} /> : <div className="rag-grid" data-columns={columns.length}>
+    {matrix ? <RankMatrix result={result} columns={columns} select={select} /> : <div className="rag-grid" data-columns={columns.length}>
       {columns.map(({key, caption, time, info, cards}) => <section key={key} className="rag-panel">
         <div className="rag-heading">
           <h3>{methods[key]}{key === 'hybrid' && <> <small>{caption}</small></>}</h3>
           {key !== 'hybrid' && <small>{caption}</small>}
         </div>
         <div className="rag-heading">
-          <small>{cards.length} 款</small>
+          <Tag color={key === 'graph' && Number(result.graph.version) > 0 ? 'cyan' : undefined}>{sourceLabel(result, key)}</Tag>
+        </div>
+        <div className="rag-heading">
+          <small>命中 {cards.length} 款</small>
           <Button type="link" size="small" onClick={() => onTime(key)}>{time} ›</Button>
         </div>
         {(info || !cards.length) && <p className="rag-source">{info || '暂无命中商品'}</p>}
@@ -345,7 +358,7 @@ function Results({result, visible, matrix, onTime}: {matrix: boolean; result: Re
       </section>)}
     </div>}
     <Drawer title={selected && <>
-      {methods[selected.method]}{selected.method === 'hybrid' && ' ' + hybridCaption} · {selected.card.name}
+      {methods[selected.method]}{selected.method === 'hybrid' && ' ' + hybridCaption} · {sourceLabel(result, selected.method)} · {selected.card.name}
     </>} size={680}
       open={!!selected} onClose={() => select(undefined)}>
       {selected?.card.detail}
@@ -546,6 +559,11 @@ function TrialPicker({close, started}: {close: () => void; started: (job: LightJ
 
 export function RagLab() {
   const timing = useRagTiming()
+  const releases = useData<Release[]>('releases')
+  const ready = releases.data?.filter(r => r.graph_status === 'ready') ?? []
+  const [selection, setSelection] = useState<number>()
+  const graphVersion = selection ?? ready[0]?.release_id ?? 0
+  const loadingVersions = !releases.data && !releases.error
   const [query, setQuery] = useState(examples[0].query)
   const example = [...examples, capabilityExample].find(item => item.query === query.trim())
   const [matrix, setMatrix] = useState(false)
@@ -621,14 +639,17 @@ export function RagLab() {
     setData(undefined)
   }
   async function run() {
-    if (busy || !query.trim()) return
+    if (busy || loadingVersions || !query.trim()) return
     setSearching(true)
     setNotice('')
     setData(undefined)
     setError('')
     const start = performance.now()
     try {
-      const result = await api<Result>('rag/compare', { query, topK })
+      const result = await api<Result>('rag/compare', { query, topK, graphVersion })
+      if (graphVersion > 0 && Number(result.graph?.version) !== graphVersion) {
+        throw Error('返回的 KG-RAG 版本与所选版本不一致，请刷新并检查后台。')
+      }
       setData(result)
       timing.record(performance.now() - start, topK, result)
     } catch (e) {
@@ -641,6 +662,19 @@ export function RagLab() {
   }
   return <div className="rag-lab">
     <div className="rag-panel">
+      <div className="rag-meta rag-sources">
+        <label htmlFor="rag-version">KG-RAG 数据源</label>
+        <Select id="rag-version" value={loadingVersions ? undefined : graphVersion} loading={loadingVersions}
+          disabled={busy || loadingVersions} placeholder="读取版本…" style={{width: 244, maxWidth: '100%'}}
+          onChange={value => {setSelection(value); edit(query)}}
+          options={[
+            ...ready.map(r => ({value:r.release_id, label:'正式版 V' + r.release_id + (r.is_current ? '（当前）' : '（历史）') + ' · ' + r.devices + ' 款'})),
+            {value:0, label:'采集预览' + (index ? ' · ' + index.count + ' 款' : '')},
+          ]} />
+        <span>{graphVersion ? 'Vector、Hybrid 和 LightRAG 使用采集预览' : '四种检索均使用采集预览'}
+          {(data || index) && ' · ' + (data?.count ?? index?.count) + ' 款'}</span>
+      </div>
+      {releases.error && <Alert type="warning" title="发布版本读取失败，当前仅可使用采集预览。"/>}
       <div className="rag-query">
         <Input size="large" aria-label="检索问题" maxLength={200} allowClear disabled={busy}
           value={query} onChange={e => edit(e.target.value)} onPressEnter={run} placeholder="输入型号、能力或使用需求" />
@@ -648,7 +682,7 @@ export function RagLab() {
           options={[3, 5, 10].map(value => ({value, label: 'Top ' + value}))}
           onChange={value => {setTopK(value); edit(query)}} />
         <Button type="primary" size="large" icon={<SearchOutlined />} loading={searching}
-          disabled={building || !query.trim()} onClick={run}>开始对比</Button>
+          disabled={building || loadingVersions || !query.trim()} onClick={run}>开始对比</Button>
       </div>
       <div className="rag-examples">
         <small>示例</small>
@@ -676,7 +710,7 @@ export function RagLab() {
           {building ? '正在构建本地索引' : job?.running ? `LightRAG · ${lightCount(job)}` : '查看索引异常'}
         </Button>}
     </div>
-    <Drawer title="索引与图谱管理" size={760} open={manage} onClose={() => setManage(false)}>
+    <Drawer title="索引与图谱管理 · 采集预览" size={760} open={manage} onClose={() => setManage(false)}>
       <div className="rag-management">
         <div className="rag-index rag-meta">
           <b>检索索引</b>
@@ -734,7 +768,7 @@ export function RagLab() {
           {methods[key]}
         </Checkbox>)}
       </div>
-      {data && <small title={data.snapshot + ' · ' + data.model}>预览快照 {data.snapshot.slice(0, 10)}</small>}
+      {data && <small title={data.snapshot + ' · ' + data.model}>{Number(data.graph?.version) > 0 ? '各列商品范围不同，切至采集预览可对比同一批商品。' : '采集快照 ' + data.snapshot.slice(0, 10)}</small>}
       {!index?.count && !data && <small>首次使用请先构建本地索引。</small>}
     </div>
     {searching && <Alert type="info" showIcon title="正在检索并核对证据…" />}

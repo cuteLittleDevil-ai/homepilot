@@ -155,13 +155,14 @@ const graphStates = {
   missing: '快照尚未建图', failed: '图谱调用失败',
 }
 function GraphDetails({trace, total}: {trace: GraphTrace; total: number}) {
+  const published = Number(trace.version) > 0
   const success = trace.status === 'ok'
   const slowest = trace.steps.reduce((best, step) => Math.max(best, step.ms), 0)
   return <details className="rag-graph-trace" open>
     <summary>图谱调用过程 · {trace.route && routes[trace.route] + " · "}{graphStates[trace.status]}</summary>
     {trace.status !== 'skipped' && <>
-      <small>预览版 {trace.version} · {trace.codes} 项指定能力 · Hybrid 前 {trace.hybrid} 名</small>
-      {success && <div className="rag-graph-counts">命中 {trace.products} 件商品 · {trace.edges} 条声明 · 图谱额外召回 {trace.added} 件</div>}
+      <small>{published ? '正式版 V' : '采集预览 '}{trace.version} · {trace.codes} 项指定能力{!published && ' · Hybrid 前 ' + trace.hybrid + ' 名'}</small>
+      {success && <div className="rag-graph-counts">命中 {trace.products} 件商品 · {trace.edges} 条声明{!published && ' · 图谱额外召回 ' + trace.added + ' 件'}</div>}
     </>}
     {trace.steps.map((step, i) => <div key={i} className="rag-graph-step">
       <span>{graphLabels[step.name] ?? step.name}</span>
@@ -173,7 +174,7 @@ function GraphDetails({trace, total}: {trace: GraphTrace; total: number}) {
       ? '起始型号 → 共享能力 → 其他型号，按共享能力数排序，核对两端证据。'
       : trace.route === 'model' ? '精确型号 → 全部通道声明 → 原始证据。'
       : trace.route === 'combined' ? '精确型号 → 指定能力 → 各通道证据。'
-      : '指定能力 → 声明该能力的型号 → 原始证据。按覆盖数排序，同分参考 Hybrid 名次。'}</small>}
+      : '指定能力 → 声明该能力的型号 → 原始证据。按覆盖数排序。' + (published ? '' : '同分参考 Hybrid 名次。')}</small>}
     <small>分项已计入图谱总耗时。{trace.status !== 'skipped' && '驱动按需读取结果，查询执行时间可能分布在提交和读取两步。'}</small>
   </details>
 }

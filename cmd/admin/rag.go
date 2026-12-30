@@ -126,11 +126,16 @@ func (s server) compareRAG(c *gin.Context) { s.runRAG(c, "/search") }
 func (s server) runRAG(c *gin.Context, path string) {
 	started := time.Now()
 	var req struct {
-		Query string `json:"query"`
-		TopK  int    `json:"topK"`
+		GraphVersion int64  `json:"graphVersion"`
+		Query        string `json:"query"`
+		TopK         int    `json:"topK"`
 	}
 	if path == "/search" && (c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.Query) == "" || utf8.RuneCountInString(req.Query) > 200 || req.TopK < 1 || req.TopK > 10) {
 		c.JSON(400, gin.H{"error": "请输入 1 至 200 字的问题，Top K 范围为 1 至 10"})
+		return
+	}
+	if req.GraphVersion < 0 {
+		bad(c, "请选择采集预览或已同步的发布版本")
 		return
 	}
 	select {
@@ -156,7 +161,18 @@ func (s server) runRAG(c *gin.Context, path string) {
 	var sqlTime time.Duration
 	var products, versions json.RawMessage
 	req.Query = strings.TrimSpace(req.Query)
-	input, err := json.Marshal(req)
+	if req.GraphVersion > 0 {
+		var ready bool
+		if err := s.db.QueryRow(ctx, "select exists(select 1 from catalog.catalog_versions where release_id=$1 and graph_status='ready')", req.GraphVersion).Scan(&ready); err != nil {
+			fail(c, err)
+			return
+		}
+		if !ready {
+			c.JSON(409, gin.H{"error": "所选发布版本不存在或图谱未同步，请刷新后重选"})
+			return
+		}
+	}
+	input, err := json.Marshal(gin.H{"query": req.Query, "topK": req.TopK})
 	if path == "/index" {
 		sqlStart := time.Now()
 		tx, beginErr := s.db.Begin(ctx)
@@ -212,6 +228,9 @@ func (s server) runRAG(c *gin.Context, path string) {
 	var snapshot string
 	json.Unmarshal(response["snapshot"], &snapshot)
 	version, graphErr := catalog.PreviewVersion(snapshot)
+	if req.GraphVersion > 0 {
+		version, graphErr = req.GraphVersion, nil
+	}
 	graph := gin.H{"version": fmt.Sprint(version)}
 	var expected map[string]string
 	if path == "/index" {
@@ -238,7 +257,9 @@ func (s server) runRAG(c *gin.Context, path string) {
 			}
 		} else if graphErr == nil {
 			var hits []struct{ Doc struct{ ID string } }
-			json.Unmarshal(response["hybrid"], &hits)
+			if version < 0 {
+				json.Unmarshal(response["hybrid"], &hits)
+			}
 			ids := make([]string, len(hits))
 			for i, h := range hits {
 				ids[i] = h.Doc.ID
@@ -252,6 +273,10 @@ func (s server) runRAG(c *gin.Context, path string) {
 				for _, row := range rows {
 					edges, _ := row["edges"].([]any)
 					trace.Edges += len(edges)
+					if version > 0 {
+						// Published evidence belongs to the immutable release, not readDataset.
+						continue
+					}
 					if row["hybridRank"] == nil {
 						trace.Added++
 					}
@@ -287,8 +312,11 @@ func (s server) runRAG(c *gin.Context, path string) {
 		graph["message"] = "当前快照尚未建图，请等待自动同步后重新对比。若仍未建图，请在「索引与图谱管理」中点击「仅构建本地索引」。"
 	} else if graphErr != nil {
 		trace.Status = "failed"
-		slog.Warn("RAG 预览图不可用", "errorType", fmt.Sprintf("%T", graphErr))
+		slog.Warn("KG-RAG 图谱不可用", "errorType", fmt.Sprintf("%T", graphErr))
 		graph["message"] = "图谱不可用，请检查 Neo4j 和图类型后重新构建索引。"
+	}
+	if version > 0 && graphErr != nil {
+		graph["message"] = fmt.Sprintf("正式版 V%d 图谱不可用，请检查 Neo4j 和发布管理中的同步状态。", version)
 	}
 	response["graph"], _ = json.Marshal(graph)
 	trace.begin("")

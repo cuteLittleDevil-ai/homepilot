@@ -16,7 +16,7 @@ import (
 
 func TestRAGInvalidInput(t *testing.T) {
 	h := server{}.routes("127.0.0.1:8090")
-	for _, body := range []string{`{`, `{"query":"  ","topK":1}`, `{"query":"开关","topK":0}`, `{"query":"开关","topK":11}`, `{"query":"` + strings.Repeat("人", 201) + `","topK":1}`} {
+	for _, body := range []string{`{"query":"开关","topK":1,"graphVersion":-1}`, `{`, `{"query":"  ","topK":1}`, `{"query":"开关","topK":0}`, `{"query":"开关","topK":11}`, `{"query":"` + strings.Repeat("人", 201) + `","topK":1}`} {
 		r := httptest.NewRequest("POST", "http://127.0.0.1:8090/api/rag/compare", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-HomePilot", "admin")
