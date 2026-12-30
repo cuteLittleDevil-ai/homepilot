@@ -112,6 +112,11 @@ func (s server) routes(addr string) http.Handler {
 	r.POST("/api/preview/correct", s.correctProduct)
 	r.POST("/api/publish", s.publish)
 	r.POST("/api/releases/recommend", s.recommend)
+	evaluations := &evaluationRunner{dir: ".rag/evaluations"}
+	r.GET("/api/evaluations", evaluations.history)
+	r.Match([]string{"GET", "POST"}, "/api/evaluations/cases", func(c *gin.Context) { evaluations.questions(s, c) })
+	r.POST("/api/evaluations", func(c *gin.Context) { evaluations.start(s, c) })
+	r.POST("/api/evaluations/:id/cancel", evaluations.stop)
 	r.POST("/api/sync", s.sync)
 	r.GET("/api/graph", s.graph)
 	r.GET("/api/rag/light", lightProgress)
