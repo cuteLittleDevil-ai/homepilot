@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -31,15 +32,45 @@ const releaseProducts = `select d.variant_id,d.display_name,d.model_id,coalesce(
  where d.release_id=$1 and v.graph_status='ready' order by d.variant_id`
 
 type recommendedProduct struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Model    string   `json:"model"`
-	SKU      string   `json:"sku"`
-	URL      string   `json:"url"`
-	Price    *int64   `json:"priceFen"`
-	Image    string   `json:"image"`
-	Features []string `json:"features"`
-	score    float64
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Model      string   `json:"model"`
+	SKU        string   `json:"sku"`
+	URL        string   `json:"url"`
+	Price      *int64   `json:"priceFen"`
+	Image      string   `json:"image"`
+	Features   []string `json:"features"`
+	Similarity float64  `json:"similarity"`
+	Score      float64  `json:"score"`
+}
+
+type recommendationStep struct {
+	Name   string  `json:"name"`
+	MS     float64 `json:"ms"`
+	Detail string  `json:"detail"`
+	Failed bool    `json:"failed,omitempty"`
+}
+
+type filterStep struct {
+	Label  string `json:"label"`
+	Value  string `json:"value"`
+	Before int    `json:"before"`
+	After  int    `json:"after"`
+}
+
+type recommendationTrace struct {
+	Steps      []recommendationStep `json:"steps"`
+	Filters    []filterStep         `json:"filters"`
+	Candidates int                  `json:"candidates"`
+	MinScore   float64              `json:"minScore"`
+	ServerMS   float64              `json:"serverMs"`
+	since      time.Time
+}
+
+func (t *recommendationTrace) step(name, detail string) {
+	now := time.Now()
+	t.Steps = append(t.Steps, recommendationStep{Name: name, Detail: detail, MS: now.Sub(t.since).Seconds() * 1000})
+	t.since = now
 }
 
 func (s server) recommend(c *gin.Context) {
@@ -51,11 +82,19 @@ func (s server) recommend(c *gin.Context) {
 		bad(c, "请选择正式版本并输入 1 至 200 字的问题")
 		return
 	}
+	start := time.Now()
+	trace := recommendationTrace{since: start, Filters: []filterStep{}}
+	stop := func(status int, name, message string) {
+		trace.step(name, message)
+		trace.Steps[len(trace.Steps)-1].Failed = true
+		trace.ServerMS = time.Since(start).Seconds() * 1000
+		c.JSON(status, gin.H{"version": req.Version, "error": message, "trace": trace})
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
 	rows, err := s.db.Query(ctx, releaseProducts, req.Version)
 	if err != nil {
-		fail(c, err)
+		stop(500, "PostgreSQL", "无法读取商品资料。")
 		return
 	}
 	defer rows.Close()
@@ -63,7 +102,7 @@ func (s server) recommend(c *gin.Context) {
 	for rows.Next() {
 		var p recommendedProduct
 		if err := rows.Scan(&p.ID, &p.Name, &p.Model, &p.SKU, &p.URL, &p.Price, &p.Image); err != nil {
-			fail(c, err)
+			stop(500, "PostgreSQL", "无法读取商品资料。")
 			return
 		}
 		if strings.HasPrefix(p.Model, "mi-shop:") {
@@ -72,39 +111,49 @@ func (s server) recommend(c *gin.Context) {
 		products = append(products, p)
 	}
 	if rows.Err() != nil {
-		fail(c, rows.Err())
+		stop(500, "PostgreSQL", "商品资料读取中断。")
 		return
 	}
 	if len(products) == 0 {
-		c.JSON(409, gin.H{"error": "版本不存在或图谱尚未同步"})
+		stop(409, "PostgreSQL", "版本不存在或图谱尚未同步")
 		return
 	}
+	trace.step("PostgreSQL", fmt.Sprintf("读取 V%d 的 %d 款商品、参考价和图片地址", req.Version, len(products)))
 	members, err := catalog.ReleaseMembers(ctx, req.Version)
 	if err != nil {
-		c.JSON(503, gin.H{"error": "无法读取该版本的 Neo4j 图谱，请检查连接后重试。"})
+		stop(503, "Neo4j", "无法读取该版本的 Neo4j 图谱，请检查连接后重试。")
 		return
 	}
+	withMembers := 0
 	for _, p := range products {
+		if len(members[p.ID]) > 0 {
+			withMembers++
+		}
 		if _, ok := members[p.ID]; !ok {
-			c.JSON(409, gin.H{"error": "正式图谱缺少商品，请重新同步该版本。"})
+			stop(409, "Neo4j", "正式图谱缺少商品，请重新同步该版本。")
 			return
 		}
 	}
+	trace.step("Neo4j", fmt.Sprintf("核对 %d 款商品，%d 款有能力声明", len(products), withMembers))
 	query := strings.ToLower(strings.TrimSpace(req.Query))
-	items := filterProducts(query, products, members)
+	items := trace.filterProducts(query, products, members)
+	trace.Candidates = len(items)
+	trace.step("条件筛选", fmt.Sprintf("%d 款 → %d 款", len(products), len(items)))
 	if len(items) > 0 {
 		texts := []string{query}
 		for _, p := range items {
 			texts = append(texts, p.Name+" "+p.SKU+" "+p.Model+" "+strings.Join(p.Features, " "))
 		}
-		scores, err := similarities(ctx, texts)
+		scores, err := trace.similarities(ctx, texts)
 		if err != nil {
-			c.JSON(503, gin.H{"error": "本地 BGE 检索服务暂不可用，请稍后重试。"})
+			stop(503, "BGE · /embed", "本地 BGE 检索服务暂不可用，请稍后重试。")
 			return
 		}
-		items = rankProducts(items, scores)
+		items = trace.rankProducts(items, scores)
+		trace.step("相关性排序", fmt.Sprintf("%d 款候选，返回 %d 款", trace.Candidates, len(items)))
 	}
-	c.JSON(200, gin.H{"version": req.Version, "items": items})
+	trace.ServerMS = time.Since(start).Seconds() * 1000
+	c.JSON(200, gin.H{"version": req.Version, "items": items, "trace": trace})
 }
 
 var recommendationFeatures = []struct{ code, label string }{
@@ -118,72 +167,74 @@ var budgetPattern = regexp.MustCompile(`(?:预算|不超过|最多|上限|低于
 var retailPattern = regexp.MustCompile(`\b[a-z]{2,}[a-z0-9]*[0-9][a-z0-9-]{2,}\b`)
 var productType = regexp.MustCompile(`开关|插座|吸顶灯|台灯|夜灯|灯具|冰箱|电饭煲|洗衣机|扫拖机器人|门锁|窗帘|加湿器|空气净化器|净水器|空调|温湿度计|摄像机|传感器|网关`)
 
-func filterProducts(q string, products []recommendedProduct, members map[string][]string) []recommendedProduct {
+func (t *recommendationTrace) filterProducts(q string, products []recommendedProduct, members map[string][]string) []recommendedProduct {
 	q = strings.NewReplacer("双按", "双击", "双击开灯", "双击", "有没有人", "人体存在", "是否有人", "人体存在", "有人经过", "人体移动", "人体感应", "人体移动", "耗电量", "用电量", "调光", "亮度").Replace(q)
-	items := []recommendedProduct{}
-	var limit int64 = -1
+	items := append([]recommendedProduct{}, products...)
+	// Record the actual elimination order. A product matching several explicit
+	// model, category or capability constraints still receives only one bonus.
+	apply := func(label, value string, match func(recommendedProduct) bool) {
+		before := len(items)
+		items = slices.DeleteFunc(items, func(p recommendedProduct) bool { return !match(p) })
+		t.Filters = append(t.Filters, filterStep{label, value, before, len(items)})
+	}
 	if m := budgetPattern.FindStringSubmatch(q); m != nil {
 		n, err := strconv.ParseFloat(m[1]+m[2], 64)
 		if err != nil || n > 1e9 {
+			apply("预算", "超出可用范围", func(recommendedProduct) bool { return false })
 			return items
 		}
-		limit = int64(n*100 + 0.5)
+		limit := int64(n*100 + 0.5)
 		if strings.HasPrefix(m[0], "低于") || strings.HasPrefix(m[0], "小于") {
 			limit--
-			if limit < 0 {
-				return items
-			}
 		}
+		apply("预算", m[0], func(p recommendedProduct) bool { return p.Price != nil && *p.Price <= limit })
 	}
 	model := miotModel.FindString(q)
 	sku := retailPattern.FindString(q)
 	kind := productType.FindString(q)
-	for _, p := range products {
-		if limit >= 0 && (p.Price == nil || *p.Price > limit) {
-			continue
+	if model != "" {
+		apply("技术型号", model, func(p recommendedProduct) bool { return strings.EqualFold(model, p.Model) })
+	} else if sku != "" {
+		apply("零售型号", strings.ToUpper(sku), func(p recommendedProduct) bool { return strings.EqualFold(sku, p.SKU) })
+	}
+	if kind != "" {
+		apply("品名包含", strings.TrimSuffix(kind, "具"), func(p recommendedProduct) bool { return strings.Contains(p.Name, strings.TrimSuffix(kind, "具")) })
+	}
+	var required []string
+	for _, f := range recommendationFeatures {
+		if strings.Contains(q, f.label) {
+			apply("图谱声明", f.label, func(p recommendedProduct) bool { return slices.Contains(members[p.ID], f.code) })
+			required = append(required, f.label)
 		}
-		if model != "" && !strings.EqualFold(model, p.Model) || model == "" && sku != "" && !strings.EqualFold(sku, p.SKU) {
-			continue
+	}
+	for i := range items {
+		p := &items[i]
+		if model != "" || sku != "" || kind != "" || len(required) > 0 {
+			p.Score = 1
 		}
-		if kind != "" && !strings.Contains(p.Name, strings.TrimSuffix(kind, "具")) {
-			continue
-		}
-		if model != "" || sku != "" || kind != "" {
-			p.score = 1
-		}
-		missing := false
-		for _, f := range recommendationFeatures {
-			has := slices.Contains(members[p.ID], f.code)
-			if strings.Contains(q, f.label) {
-				if !has {
-					missing = true
-					break
-				}
-				p.score = 1
-				p.Features = append(p.Features, f.label)
-			}
-		}
-		if missing {
-			continue
-		}
+		p.Features = slices.Clone(required)
 		for _, f := range recommendationFeatures {
 			if len(p.Features) < 4 && slices.Contains(members[p.ID], f.code) && !slices.Contains(p.Features, f.label) {
 				p.Features = append(p.Features, f.label)
 			}
 		}
-		items = append(items, p)
 	}
 	return items
 }
 
-func rankProducts(items []recommendedProduct, scores []float64) []recommendedProduct {
+func (t *recommendationTrace) rankProducts(items []recommendedProduct, scores []float64) []recommendedProduct {
 	for i := range items {
-		items[i].score += scores[i]
+		items[i].Similarity = scores[i]
+		items[i].Score += scores[i]
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].score > items[j].score })
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Score > items[j].Score })
 	// Avoid filling a short answer with unrelated semantic matches.
+	if len(items) == 0 {
+		return items
+	}
+	t.MinScore = max(0.48, items[0].Score-0.13)
 	n := 0
-	for n < len(items) && n < 3 && items[n].score >= 0.48 && items[n].score >= items[0].score-0.13 {
+	for n < len(items) && n < 3 && items[n].Score >= t.MinScore {
 		n++
 	}
 	return items[:n]
@@ -191,7 +242,7 @@ func rankProducts(items []recommendedProduct, scores []float64) []recommendedPro
 
 // BGE returns unit-length vectors. Only encode this release's candidates,
 // without reading or replacing the collection index.
-func similarities(ctx context.Context, texts []string) ([]float64, error) {
+func (t *recommendationTrace) similarities(ctx context.Context, texts []string) ([]float64, error) {
 	var query []float64
 	var scores []float64
 	for start := 0; start < len(texts); start += 32 {
@@ -227,6 +278,7 @@ func similarities(ctx context.Context, texts []string) ([]float64, error) {
 			}
 			scores = append(scores, score)
 		}
+		t.step("BGE · /embed", fmt.Sprintf("第 %d 批，%d 段文本，%d 维向量", start/32+1, len(batch), len(query)))
 	}
 	return scores, nil
 }

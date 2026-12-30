@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -35,25 +36,50 @@ func TestRecommendPublishedEvidence(t *testing.T) {
 		{"xiaomi.switch.pro3", "a"}, {"xmqbkg06lm", "a"}, {"xiaomi.switch.unknown", ""},
 	} {
 		got := ""
-		for _, p := range filterProducts(tc.q, products, members) {
+		for _, p := range new(recommendationTrace).filterProducts(tc.q, products, members) {
 			got += p.ID
 		}
 		if got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.q, got, tc.want)
 		}
 	}
-	if len(filterProducts("双击", products, map[string][]string{})) != 0 {
+	if len(new(recommendationTrace).filterProducts("双击", products, map[string][]string{})) != 0 {
 		t.Fatal("matched a capability absent from release")
 	}
 }
 
 func TestRecommendRanking(t *testing.T) {
 	items := []recommendedProduct{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}
-	got := rankProducts(items, []float64{.62, .88, .81, .79})
+	got := new(recommendationTrace).rankProducts(items, []float64{.62, .88, .81, .79})
 	if len(got) != 3 || got[0].ID != "b" || got[2].ID != "d" {
 		t.Fatalf("unexpected order %v", got)
 	}
-	if len(rankProducts([]recommendedProduct{{ID: "a"}}, []float64{.2})) != 0 {
+	if len(new(recommendationTrace).rankProducts([]recommendedProduct{{ID: "a"}}, []float64{.2})) != 0 {
 		t.Fatal("irrelevant product recommended")
+	}
+}
+
+func TestRecommendTrace(t *testing.T) {
+	price, high := int64(9000), int64(18000)
+	products := []recommendedProduct{
+		{ID: "a", Name: "单开开关", Price: &price},
+		{ID: "b", Name: "双开开关", Price: &price},
+		{ID: "c", Name: "开关", Price: &high},
+		{ID: "d", Name: "夜灯", Price: &price},
+		{ID: "e", Name: "开关", Price: &price},
+	}
+	var trace recommendationTrace
+	items := trace.filterProducts("100元以内支持双击的开关", products, map[string][]string{"a": {"double-click"}, "b": {"double-click"}})
+	want := []filterStep{{"预算", "100元以内", 5, 4}, {"品名包含", "开关", 4, 3}, {"图谱声明", "双击", 3, 2}}
+	if !slices.Equal(trace.Filters, want) || len(items) != 2 {
+		t.Fatalf("filters %v items %v", trace.Filters, items)
+	}
+	ranked := trace.rankProducts(items, []float64{0.5, 0.75})
+	if len(ranked) != 1 || ranked[0].ID != "b" || ranked[0].Similarity != 0.75 || ranked[0].Score != 1.75 || trace.MinScore != 1.62 {
+		t.Fatalf("ranking %v min %v", ranked, trace.MinScore)
+	}
+	var empty recommendationTrace
+	if len(empty.filterProducts("20元以内的开关", products, nil)) != 0 || empty.Filters[0].After != 0 {
+		t.Fatalf("missing empty stage %v", empty)
 	}
 }

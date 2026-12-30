@@ -2,7 +2,10 @@ import {useEffect,useState} from 'react'
 
 export async function api<T>(path:string,body?:unknown):Promise<T>{
  const response=await fetch('/api/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-HomePilot':'admin'},body:JSON.stringify(body)})
- if(!response.ok)throw Error((await response.json().catch(()=>null))?.error||'请求失败，请刷新重试')
+ if(!response.ok){
+  const detail=await response.json().catch(()=>null)
+  throw Error(detail?.error||'请求失败，请刷新重试',{cause:detail})
+ }
  return response.json()
 }
 

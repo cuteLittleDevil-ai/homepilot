@@ -4,6 +4,7 @@ import {Catalog} from "./Catalog"
 import { hasClue, type Snapshot } from './MiShop'
 import { SchedulePanel } from './SchedulePanel'
 import { RagLab } from './RagLab'
+import { ReleaseAsk } from './ReleaseAsk'
 import { Releases } from './Releases'
 import { categoryName } from './categories'
 import { Devices } from './Devices'
@@ -189,6 +190,10 @@ function Shell() {
     addEventListener('hashchange', change)
     return () => removeEventListener('hashchange', change)
   }, [])
+  if (hash.split('?')[0] === '#release-ask') {
+    const version = Number(new URLSearchParams(hash.split('?')[1]).get('version'))
+    return <ReleaseAsk version={version} />
+  }
   const page = hash === '#review' ? pages.find(p=>p.id==='devices')! : pages.find((p) => '#' + p.id === hash.split('?')[0]) || pages[0]
   return (
     <div className={page.id === 'rag' ? 'layout rag-layout' + (collapsed ? ' rag-folded' : '') : 'layout'}>
