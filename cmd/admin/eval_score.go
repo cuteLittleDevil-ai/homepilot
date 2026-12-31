@@ -8,6 +8,7 @@ import (
 )
 
 type evalReport struct {
+	Adaptive  bool              `json:"adaptive,omitempty"`
 	ID        string            `json:"id"`
 	Status    string            `json:"status"`
 	Error     string            `json:"error,omitempty"`
@@ -23,15 +24,17 @@ type evalReport struct {
 	Names     map[string]string `json:"names"`
 }
 type evalCase struct {
-	Source     string       `json:"source,omitempty"`
-	Difficulty string       `json:"difficulty,omitempty"`
-	Pending    bool         `json:"pending,omitempty"`
-	Note       string       `json:"note,omitempty"`
-	ReviewedAt string       `json:"reviewedAt,omitempty"`
-	Query      string       `json:"query"`
-	Kind       string       `json:"kind"`
-	Gold       []string     `json:"gold"`
-	Results    []evalResult `json:"results,omitempty"`
+	Steps      []recommendationStep `json:"steps,omitempty"`
+	Routing    *routingDecision     `json:"routing,omitempty"`
+	Source     string               `json:"source,omitempty"`
+	Difficulty string               `json:"difficulty,omitempty"`
+	Pending    bool                 `json:"pending,omitempty"`
+	Note       string               `json:"note,omitempty"`
+	ReviewedAt string               `json:"reviewedAt,omitempty"`
+	Query      string               `json:"query"`
+	Kind       string               `json:"kind"`
+	Gold       []string             `json:"gold"`
+	Results    []evalResult         `json:"results,omitempty"`
 }
 type evalResult struct {
 	IDs     []string `json:"ids"`
@@ -67,6 +70,9 @@ func (r *evalReport) freeze(products []evalProduct) {
 		r.Cases = append(r.Cases, c)
 	}
 	r.Metrics = []evalMetric{{Name: "Vector", K: 6}, {Name: "Hybrid", K: 6}, {Name: "KG-RAG", K: 6}, {Name: "LightRAG", K: 6}, {Name: "RRF", K: 6}, {Name: "最终推荐", K: 3}}
+	if r.Adaptive {
+		r.Metrics = []evalMetric{{Name: "Adaptive RAG", K: 3}}
+	}
 }
 
 func (r *evalReport) record(answer recommendationAnswer) error {
@@ -79,35 +85,44 @@ func (r *evalReport) record(answer recommendationAnswer) error {
 	}
 	c := &r.Cases[r.Done]
 	results := make([]evalResult, len(r.Metrics))
-	for i, route := range t.Recall {
-		if route.Name != r.Metrics[i].Name {
-			return fmt.Errorf("检索方式已变化，已停止评测。")
+	if r.Adaptive {
+		if t.Routing == nil || len(t.Routing.Routes) == 0 {
+			return fmt.Errorf("缺少自适应路由记录。")
 		}
-		results[i].MS = route.MS
-		results[i].Note = route.Message
-		if route.Message == "" {
-			for _, id := range route.ids {
-				if !slices.Contains(results[i].IDs, id) {
-					results[i].IDs = append(results[i].IDs, id)
-				}
-				if len(results[i].IDs) == r.Metrics[i].K {
-					break
+		c.Routing = t.Routing
+		c.Steps = t.Steps
+	} else {
+		for i, route := range t.Recall {
+			if route.Name != r.Metrics[i].Name {
+				return fmt.Errorf("检索方式已变化，已停止评测。")
+			}
+			results[i].MS = route.MS
+			results[i].Note = route.Message
+			if route.Message == "" {
+				for _, id := range route.ids {
+					if !slices.Contains(results[i].IDs, id) {
+						results[i].IDs = append(results[i].IDs, id)
+					}
+					if len(results[i].IDs) == r.Metrics[i].K {
+						break
+					}
 				}
 			}
 		}
-	}
-	for _, row := range t.Fusion[:min(len(t.Fusion), r.Metrics[4].K)] {
-		results[4].IDs = append(results[4].IDs, row.ID)
-	}
-	for _, step := range t.Steps {
-		results[4].MS += step.MS
-		if step.Name == "RRF 融合" {
-			break
+		for _, row := range t.Fusion[:min(len(t.Fusion), r.Metrics[4].K)] {
+			results[4].IDs = append(results[4].IDs, row.ID)
+		}
+		for _, step := range t.Steps {
+			results[4].MS += step.MS
+			if step.Name == "RRF 融合" {
+				break
+			}
 		}
 	}
-	results[5].MS = t.ServerMS
+	final := &results[len(results)-1]
+	final.MS = t.ServerMS
 	for _, item := range answer.Items {
-		results[5].IDs = append(results[5].IDs, item.ID)
+		final.IDs = append(final.IDs, item.ID)
 	}
 	for i := range results {
 		x := &results[i]

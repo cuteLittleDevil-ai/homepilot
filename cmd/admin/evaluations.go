@@ -91,8 +91,9 @@ func (m *evaluationRunner) stop(c *gin.Context) {
 
 func (m *evaluationRunner) start(s server, c *gin.Context) {
 	var req struct {
-		Version int64
-		Split   string
+		Adaptive bool
+		Version  int64
+		Split    string
 	}
 	if c.ShouldBindJSON(&req) != nil || req.Version <= 0 || len(evalSets[req.Split]) == 0 {
 		bad(c, "请选择正式版本和评测集")
@@ -121,7 +122,7 @@ func (m *evaluationRunner) start(s server, c *gin.Context) {
 		return
 	}
 	now := time.Now()
-	r := evalReport{ID: strconv.FormatInt(now.UnixNano(), 10), Started: now, Version: req.Version, Split: req.Split, Revision: evalRevision, Snapshot: snapshot, Status: "running"}
+	r := evalReport{Adaptive: req.Adaptive, ID: strconv.FormatInt(now.UnixNano(), 10), Started: now, Version: req.Version, Split: req.Split, Revision: evalRevision, Snapshot: snapshot, Status: "running"}
 	if _, err = m.prepare(&r, products); err != nil {
 		fail(c, err)
 		return
@@ -157,7 +158,7 @@ func (m *evaluationRunner) run(ctx context.Context, s server, path string, r eva
 		return true
 	}
 	for _, q := range r.Cases {
-		status, answer := s.runRecommendation(ctx, recommendationRequest{Version: r.Version, Query: q.Query})
+		status, answer := s.runRecommendation(ctx, recommendationRequest{Adaptive: r.Adaptive, Version: r.Version, Query: q.Query})
 		if ctx.Err() != nil {
 			r.Status = "cancelled"
 			save()
