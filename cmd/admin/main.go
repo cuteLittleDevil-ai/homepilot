@@ -34,6 +34,7 @@ func adminEndpoints(port int) (listen, originHost, retrieval string) {
 
 func main() {
 	port := flag.Int("port", 8090, "HTTP port")
+	seed := flag.Bool("seed", false, "initialize the bundled catalog in a fresh Compose deployment")
 	flag.Parse()
 	listen, addr, retrieval := adminEndpoints(*port)
 	ragURL = retrieval
@@ -46,6 +47,12 @@ func main() {
 	if _, err := os.Stat("admin/dist/index.html"); err != nil {
 		slog.Error("管理前端未构建，请执行 npm --prefix admin run build")
 		os.Exit(1)
+	}
+	if *seed {
+		if err := bootstrap(db); err != nil {
+			slog.Error("初始化失败，请检查数据库、图谱与检索服务", "error", err)
+			os.Exit(1)
+		}
 	}
 	gin.SetMode(gin.ReleaseMode)
 	sched := newScheduler(mishop.DefaultDir, db)

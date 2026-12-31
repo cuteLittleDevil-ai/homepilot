@@ -3,6 +3,8 @@ name: homepilot-deploy
 
 services:
   postgres:
+    volumes:
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
     ports: !reset []
     restart: unless-stopped
 
@@ -32,6 +34,7 @@ services:
     restart: unless-stopped
 
   admin:
+    command: ["bin/admin", "-seed"]
     image: cdcddcdc/homepilot:${HOMEPILOT_VERSION:?Set HOMEPILOT_VERSION without v}
     restart: unless-stopped
     user: "${HOMEPILOT_UID:-1000}:${HOMEPILOT_GID:-1000}"
@@ -56,6 +59,7 @@ services:
       - ./deploy-data/collector:/app/.collector
       - ./deploy-data/rag:/app/.rag
     healthcheck:
+      start_period: 10m
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/"]
       interval: 10s
       timeout: 5s

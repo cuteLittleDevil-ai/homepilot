@@ -26,6 +26,10 @@ func RawDetail(dir, digest string) ([]byte, error) {
 		return nil, fmt.Errorf("invalid product digest")
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "raw", digest+".json"))
+	if os.IsNotExist(err) && dir == DefaultDir && os.Getenv("HOMEPILOT_COMPOSE") == "1" {
+		// The deployment mounts an initially empty collector directory.
+		raw, err = os.ReadFile(filepath.Join("db", "seed", "raw", digest+".json"))
+	}
 	if err != nil {
 		return nil, err
 	}

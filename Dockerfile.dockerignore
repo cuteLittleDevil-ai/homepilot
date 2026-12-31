@@ -8,3 +8,4 @@
 !admin/tsconfig.json
 !admin/src/**
 !db/neo4j/**
+!db/seed/v2.tar.gz

@@ -21,6 +21,7 @@ WORKDIR /app
 COPY --from=web /src/dist admin/dist
 COPY --from=go /out/ bin/
 COPY db/neo4j/ db/neo4j/
+ADD db/seed/v2.tar.gz /app/db/seed/
 USER 1000:1000
 EXPOSE 8090
 CMD ["bin/admin"]

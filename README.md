@@ -31,11 +31,13 @@ HomePilot 是一个本地智能家居导购系统。它根据预算、型号和�
 
 在「问答推荐」展开「调用链路」，查看选路理由、补检过程和商品筛选结果。在「评测中心」用相同版本、题集和参考答案分别运行两种策略，对比耗时、商品命中率和多设备场景的能力覆盖。
 
-## Docker Hub 发布与部署
+## Docker 部署
 
-推送正式标签（如 `v1.2.3`）→ 自动测试 → 准备 AMD64 和 ARM64 镜像 → 发布 `cdcddcdc/homepilot:1.2.3` 和 `cdcddcdc/homepilot-rag:1.2.3`，同时更新 `latest`。仅修改后台时可复用已发布的 RAG 镜像。普通分支推送不会发布。
+`cdcddcdc/homepilot:0.0.2` 内置 **101 款商品**。使用[部署配置](docs/guides/docker-hub.md)首次启动空环境时，系统会自动导入 V2、同步图谱并构建索引。已有商品或发布版本时跳过导入。
 
-[配置发布凭据与部署服务](docs/guides/docker-hub.md) · [GitHub Actions 工作流](.github/workflows/dockerhub.yml)
+准备好数据库凭据、Neo4j 许可和 BGE 模型后，执行 `docker compose up -d --wait`。打开「发布管理」→「问答推荐」，试问「哪些开关支持双击？」。
+
+Docker Hub 的 `0.0.1` 镜像没有内置数据。请使用与镜像版本匹配的 Compose 文件。
 
 ## 开发指南
 
