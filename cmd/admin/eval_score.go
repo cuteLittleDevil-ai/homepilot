@@ -24,6 +24,7 @@ type evalReport struct {
 	Names     map[string]string `json:"names"`
 }
 type evalCase struct {
+	Scene      *sceneSpec           `json:"scene,omitempty"`
 	Steps      []recommendationStep `json:"steps,omitempty"`
 	Routing    *routingDecision     `json:"routing,omitempty"`
 	Source     string               `json:"source,omitempty"`
@@ -67,6 +68,9 @@ func (r *evalReport) freeze(products []evalProduct) {
 				c.Gold = append(c.Gold, p.ID)
 			}
 		}
+		if q.Scene != nil {
+			c.Scene = q.Scene.freeze(products)
+		}
 		r.Cases = append(r.Cases, c)
 	}
 	r.Metrics = []evalMetric{{Name: "Vector", K: 6}, {Name: "Hybrid", K: 6}, {Name: "KG-RAG", K: 6}, {Name: "LightRAG", K: 6}, {Name: "RRF", K: 6}, {Name: "最终推荐", K: 3}}
@@ -99,14 +103,7 @@ func (r *evalReport) record(answer recommendationAnswer) error {
 			results[i].MS = route.MS
 			results[i].Note = route.Message
 			if route.Message == "" {
-				for _, id := range route.ids {
-					if !slices.Contains(results[i].IDs, id) {
-						results[i].IDs = append(results[i].IDs, id)
-					}
-					if len(results[i].IDs) == r.Metrics[i].K {
-						break
-					}
-				}
+				results[i].IDs = route.topIDs(r.Metrics[i].K)
 			}
 		}
 		for _, row := range t.Fusion[:min(len(t.Fusion), r.Metrics[4].K)] {
@@ -137,6 +134,9 @@ func (r *evalReport) record(answer recommendationAnswer) error {
 				x.Matches++
 			}
 		}
+	}
+	if c.Scene != nil {
+		c.Scene.score(t, c.Gold, final.IDs)
 	}
 	c.Results = results
 	r.Done++

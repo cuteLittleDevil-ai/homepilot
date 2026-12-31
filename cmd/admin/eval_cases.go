@@ -12,12 +12,14 @@ import (
 const evalRevision = "catalog-1"
 
 type evalQuestion struct {
+	Scene                   *sceneSpec `json:"-"`
 	Query, Kind             string
 	Name, Model, Capability string
 	MaxFen                  int64
 }
 
 var evalSets = map[string][]evalQuestion{
+	"scene": sceneQuestions(),
 	"dev": {
 		{Query: "查找 XMQBKG05LM", Kind: "型号", Model: "XMQBKG05LM"},
 		{Query: "怎么检测房间里有没有人？", Kind: "能力", Capability: "occupancy-status"},
@@ -55,6 +57,9 @@ type evalProduct struct {
 }
 
 func (q evalQuestion) matches(p evalProduct) bool {
+	if q.Scene != nil {
+		return slices.ContainsFunc(q.Scene.Roles, func(role sceneRole) bool { return role.matches(p) })
+	}
 	return strings.Contains(p.Name, q.Name) &&
 		(q.Model == "" || strings.EqualFold(q.Model, p.Model) || strings.EqualFold(q.Model, p.SKU)) &&
 		(q.MaxFen == 0 || p.Price != nil && *p.Price <= q.MaxFen) &&

@@ -101,14 +101,7 @@ func (t *recommendationTrace) recordRound(plan retrievalPlan) {
 		route := t.Recall[i]
 		entry := stepRecall{Name: route.Name, Count: route.Count, MS: route.MS, Message: route.Message}
 		if route.Message == "" {
-			for _, id := range route.ids {
-				if !slices.Contains(entry.IDs, id) {
-					entry.IDs = append(entry.IDs, id)
-				}
-				if len(entry.IDs) == 6 {
-					break
-				}
-			}
+			entry.IDs = route.topIDs(6)
 		}
 		step.Routes = append(step.Routes, entry)
 	}

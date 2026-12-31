@@ -191,3 +191,16 @@ func (t *recommendationTrace) fuse(products []recommendedProduct) []recommendedP
 	}
 	return pool
 }
+
+func (r recallRoute) topIDs(k int) []string {
+	var ids []string
+	for _, id := range r.ids {
+		if len(ids) >= k {
+			break
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}

@@ -72,6 +72,16 @@ func (r *evalReport) applyReview(index int, v evalReview) error {
 			return errors.New("商品不属于当前版本或有重复。")
 		}
 	}
+	if r.Split == "scene" {
+		if index >= len(evalSets[r.Split]) || v.Query != evalSets[r.Split][index].Query {
+			return errors.New("场景题的题干与核验条件绑定，请仅调整候选商品和审核依据。")
+		}
+		for _, id := range v.Gold {
+			if !slices.ContainsFunc(r.Cases[index].Scene.Roles, func(role sceneRole) bool { return slices.Contains(role.IDs, id) }) {
+				return errors.New("场景候选必须至少满足一项设备能力。")
+			}
+		}
+	}
 	if index >= len(evalSets[r.Split]) {
 		if !slices.Contains([]string{"manual", "ask"}, v.Source) || strings.TrimSpace(v.Kind) == "" || utf8.RuneCountInString(v.Kind) > 20 || !slices.Contains([]string{"简单", "中等", "困难"}, v.Difficulty) {
 			return errors.New("请填写有效的来源、分类和难度。")
