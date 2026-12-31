@@ -1,3 +1,4 @@
+import {SceneCriteria,SceneSummary,setName} from './EvalScene'
 import {RetrievalMode,RoutingProcess,type Routing} from './RetrievalMode'
 import {useEffect,useState} from 'react'
 import {Alert,Button,Collapse,Empty,Progress,Segmented,Select,Spin,Tag} from 'antd'
@@ -16,18 +17,19 @@ type Report={
  id:string;status:'running'|'complete'|'failed'|'cancelled';error?:string;started:string;elapsedMs:number
  version:number;snapshot:string;split:string;revision:string;done:number;cases:Question[];metrics:Metric[];names:Record<string,string>
 }
-type History={reports:Report[];error?:string;dev:number;test:number;revision:string}
+type History={reports:Report[];error?:string;dev:number;test:number;scene:number;revision:string}
 type Version={release_id:number;graph_status:string;is_current:boolean}
 const labels={running:'运行中',complete:'已完成',failed:'中断',cancelled:'已停止'}
 const pct=(n:number)=>(n*100).toFixed(1)+'%'
 const ms=(n:number)=>n>0&&n<0.1?'< 0.1 ms':n>=1000?(n/1000).toFixed(2)+' s':n.toFixed(1)+' ms'
-const setName=(s:string)=>s==='dev'?'开发集':'测试集'
+
 
 function ScoreTable({report:r}:{report:Report}){
  const final=r.metrics.at(-1)!
  const decisions=r.cases.flatMap(q=>q.routing?[q.routing]:[])
  const negatives=r.done-final.positive
  return <>
+  {r.split==='scene'&&<SceneSummary scenes={r.cases.slice(0,r.done).flatMap(q=>q.scene?[q.scene]:[])}/>}
   <div className="eval-stats">
    <div>最终命中率 Hit@3<b>{final.positive?pct(final.hit):'—'}</b><small>{final.positive} 道有目标商品的题</small></div>
    <div>应答为空的题<b>{negatives?final.emptyCorrect+' / '+negatives:'—'}</b><small>正确返回空结果</small></div>
@@ -63,6 +65,7 @@ function Details({q,r}:{q:Question;r:Report}){
  const chips=(ids:string[],ranked:boolean)=>ids.length?ids.map((id,i)=><Tag key={id} title={id} color={!ranked?'default':q.gold.includes(id)?'cyan':'orange'}>{ranked?'#'+(i+1)+' ':''}{r.names[id]}</Tag>):'无'
  return <div className="eval-detail">
   <small>{sourceName(q)} · {q.difficulty&&q.difficulty+' · '}{q.reviewedAt?'人工已审 · '+date(q.reviewedAt):'待审核'} {q.note}</small>
+  {q.scene&&<SceneCriteria scene={q.scene} gold={q.gold} scored={!!q.results}/>}
   {q.routing&&<RoutingProcess routing={q.routing}/>}
   {q.routing&&(q.steps?.length?<section className="eval-stages">
    <strong>实际执行过程</strong>
@@ -95,10 +98,14 @@ function ReportView({r}:{r:Report}){
  const [issues,onlyIssues]=useState(false)
  const rows=r.cases.flatMap((q,index)=>{
   const result=outcome(q)
-  const issue=result==='未命中'||result==='含误推荐'
+  const missing=q.results&&q.scene?.roles.some(role=>!role.recommended)
+  const issue=result==='未命中'||result==='含误推荐'||!!missing||q.scene?.routeOK===false
   if(issues&&!issue)return []
   return [{key:String(index),label:<div className="eval-row"><div className="eval-line">
-   <span>{index+1}. {q.query}</span><span><small>{q.kind} · 参考 {q.gold.length} 款</small> <Tag color={issue?'orange':q.results?'cyan':'default'}>{result}</Tag></span>
+   <span>{index+1}. {q.query}</span><span>{q.scene&&q.results&&<>
+    {q.scene.routeOK!=null&&<Tag color={q.scene.routeOK?'cyan':'orange'}>{q.scene.routeOK?'路由符合':'路由偏离'}</Tag>}
+    <Tag color={missing?'orange':'cyan'}>能力 {q.scene.roles.filter(role=>role.recommended).length}/{q.scene.roles.length}</Tag>
+   </>}<small>{q.kind} · 参考 {q.gold.length} 款</small> <Tag color={issue?'orange':q.results?'cyan':'default'}>{result}</Tag></span>
   </div><RouteSummary q={q}/></div>,children:<Details q={q} r={r}/>}]
  })
  return <>
@@ -113,7 +120,7 @@ function ReportView({r}:{r:Report}){
   </section>
   <section className="panel">
    <div className="eval-line"><h3>逐题核对</h3>
-    <Segmented value={issues?'issues':'all'} options={[{value:'all',label:'全部'},{value:'issues',label:'仅看推荐错误'}]} onChange={v=>onlyIssues(v==='issues')}/>
+    <Segmented value={issues?'issues':'all'} options={[{value:'all',label:'全部'},{value:'issues',label:r.split==='scene'?'仅看问题':'仅看推荐错误'}]} onChange={v=>onlyIssues(v==='issues')}/>
    </div>
    <small>{r.adaptive?'展开题目查看选路依据、每轮召回和筛选过程。':'展开对比原始排名。'}绿色标注命中的参考商品，橙色标注集合外商品。最终推荐至少命中一款且不含集合外商品才标记为命中。</small>
    {rows.length?<Collapse items={rows}/>:<Empty description="已完成的题目里没有推荐错误"/>}
@@ -169,7 +176,7 @@ export function Evaluations(){
     <Select aria-label="评测版本" placeholder="选择正式版本" value={version} disabled={!!active||busy} onChange={select}
      options={ready.map(v=>({label:'正式版 V'+v.release_id+(v.is_current?'（当前）':'（历史）'),value:v.release_id}))}/>
     <Segmented value={split} disabled={!!active||busy} onChange={setSplit}
-     options={[{value:'dev',label:'开发集 · '+history.dev+' 题'},{value:'test',label:'测试集 · '+history.test+' 题'}]}/>
+     className="eval-splits" options={(['dev','test','scene'] as const).map(value=>({value,label:setName(value)+' · '+history[value]+' 题'}))}/>
     <RetrievalMode adaptive={active?!!active.adaptive:adaptive} disabled={!!active||busy} change={setAdaptive}/>
     <Button type={active?'default':'primary'} loading={busy} disabled={!active&&!version} icon={active?undefined:<CaretRightOutlined/>} onClick={submit}>{active?'停止 V'+active.version+' 评测':'开始评测'}</Button>
    </div>:!problem&&<Spin/>}

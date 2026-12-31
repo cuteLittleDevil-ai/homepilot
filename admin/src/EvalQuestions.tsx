@@ -1,10 +1,11 @@
+import {SceneCriteria,setName,type Scene} from './EvalScene'
 import {useState} from 'react'
 import {Alert,App,Button,Checkbox,Input,Modal,Segmented,Select,Tag} from 'antd'
 import './evaluations.css'
 import {api,date,useData} from './api'
 
 type Product={ID:string;Name:string;Model:string;SKU:string;Price:number|null;Codes:string[]}
-export type Question={source?:string;difficulty?:string;pending?:boolean;query:string;kind:string;gold:string[];note?:string;reviewedAt?:string}
+export type Question={scene?:Scene;source?:string;difficulty?:string;pending?:boolean;query:string;kind:string;gold:string[];note?:string;reviewedAt?:string}
 type Rule={Query:string;Name:string;Model:string;Capability:string;MaxFen:number}
 type Dataset={cases:Question[];products:Product[];rules:Rule[];revision:string}
 const price=(fen:number)=>'¥'+(fen/100).toFixed(2)
@@ -34,7 +35,7 @@ function Review({version,split,dataset,index,initialQuery,close,continuous,done}
   wait(true)
   try{
    const saved=await api<Dataset>(casesPath(version,target),{create,index,...(source?{source,kind,difficulty}:{}),pending,query,empty,gold:empty?[]:gold,note,revision:dataset.revision,reviewedAt:q?.reviewedAt??''})
-   message.success('已保存至 V'+version+(target==='dev'?' 开发集':' 测试集')+(pending?'，待补答案':''))
+   message.success('已保存至 V'+version+' '+setName(target)+(pending?'，待补答案':''))
    done(target,saved)
   }catch(e){setError((e as Error).message);wait(false)}
  }
@@ -43,17 +44,18 @@ function Review({version,split,dataset,index,initialQuery,close,continuous,done}
    onCancel={()=>!busy&&close()} confirmLoading={busy} okButtonProps={{disabled:!query.trim()||(!create&&pending)}} onOk={save}>
   <div className="eval-editor">
    {create&&<Segmented value={target} onChange={setTarget} options={[{value:'dev',label:'开发集'},{value:'test',label:'测试集'}]}/>}
-   {rule&&basis&&<small>初始题目 · {rule.Query}<br/>初始候选依据 · {basis.join('、')}。请独立判断是否有错选或漏选。</small>}
+   {q?.scene&&<SceneCriteria scene={q.scene} gold={empty?[]:gold}/>}
+   {!q?.scene&&rule&&basis&&<small>初始题目 · {rule.Query}<br/>初始候选依据 · {basis.join('、')}。请独立判断是否有错选或漏选。</small>}
    {source&&<div className="eval-fields">
     <Select aria-label="题目分类" value={kind} onChange={setKind} options={['型号','能力','预算','场景','边界','其他'].map(value=>({value,label:'分类 · '+value}))}/>
     <Select aria-label="题目难度" value={difficulty} onChange={setDifficulty} options={['简单','中等','困难'].map(value=>({value,label:'难度 · '+value}))}/>
    </div>}
-   <Input.TextArea aria-label="评测问题" placeholder="请输入要评测的商品问题" value={query} maxLength={200} autoSize onChange={e=>edit(e.target.value)}/>
+   <Input.TextArea readOnly={!!q?.scene} aria-label="评测问题" placeholder="请输入要评测的商品问题" value={query} maxLength={200} autoSize onChange={e=>edit(e.target.value)}/>
    {create&&<small>{source==='ask'&&'已带入原问题，请独立判断参考答案。'}暂不选商品可保存为待补答案，补齐前不计分。</small>}
    <Checkbox checked={empty} onChange={e=>mark(e.target.checked)}>此题在该版本下应不推荐任何商品</Checkbox>
    <Select mode="multiple" aria-label="可接受的商品" value={empty?[]:gold} disabled={empty} onChange={select}
      placeholder="搜索品名、型号或能力代码，可选多款" showSearch={{optionFilterProp:'search'}}
-     options={dataset.products.map(p=>({value:p.ID,label:describe(p),search:[describe(p),p.Model,...p.Codes].join(' ')}))}/>
+     options={dataset.products.filter(p=>!q?.scene||q.scene.roles.some(r=>r.ids?.includes(p.ID))).map(p=>({value:p.ID,label:describe(p),search:[describe(p),p.Model,...p.Codes].join(' ')}))}/>
    {!empty&&gold.length>0&&<div className="eval-evidence">{dataset.products.filter(p=>gold.includes(p.ID)).map(p=><div key={p.ID}>
     <b>{describe(p)}</b><br/><small>{p.Codes.length?p.Codes.join(' · '):'无正式能力声明'}</small>
    </div>)}</div>}
@@ -103,10 +105,10 @@ export function EvalQuestions({version,split,onSaved}:{version:number;split:stri
  return <section className="panel">
   <div className="eval-line"><h3>题目与参考答案 · V{version}</h3>
    <Tag color={reviewed===data.cases.length?'green':'orange'}>人工已审 {reviewed} / {data.cases.length}</Tag>
-   <Button type="primary" onClick={()=>pick('new')}>新增题目</Button>
+   {split!=='scene'&&<Button type="primary" onClick={()=>pick('new')}>新增题目</Button>}
   </div>
   {pending>0&&<small>{pending} 题待补答案，本次可评测 {data.cases.length-pending} 题。</small>}
-  <small>内置题初稿按正式目录规则生成，未经人工确认的题目仅供试跑。可修改问题、增减可接受的商品，或明确要求留空。</small>
+  {split==='scene'?<small>场景题按固定问题核对候选商品。题干、预期首轮和证据要求保持一致，可调整候选和审核依据。目录声明只用于评测检索覆盖。</small>:<small>内置题初稿按正式目录规则生成，未经人工确认的题目仅供试跑。可修改问题、增减可接受的商品，或明确要求留空。</small>}
   <div className="eval-line">
    <Segmented value={group} onChange={setGroup} options={[{value:'todo',label:'待审核 · '+todo.length},{value:'done',label:'已审核 · '+reviewed}]}/>
    {group==='todo'&&todo.length>0&&<Button onClick={()=>{setContinuous(true);pick(todo[0].i)}}>连续审核</Button>}
@@ -117,6 +119,7 @@ export function EvalQuestions({version,split,onSaved}:{version:number;split:stri
     <Button size="small" onClick={()=>pick(i)}>{q.pending?'补充答案':q.reviewedAt?'修改标注':'审核答案'}</Button>
    </div>
    <small>{sourceName(q)} · {q.kind}{q.difficulty&&' · '+q.difficulty}{!q.pending&&<> ·  {q.reviewedAt?'人工已审 '+date(q.reviewedAt):'待审核'} · {q.gold.length} 款</>}</small>
+   {q.scene&&<SceneCriteria scene={q.scene} gold={q.gold}/>}
    <div>{q.pending?<Tag color="orange">待补答案 · 暂不计分</Tag>:q.gold.length?q.gold.map(id=><Tag key={id} title={id}>{names.get(id)}</Tag>):<Tag color="orange">预期不推荐商品</Tag>}</div>
    {q.note&&<small>{q.note}</small>}
   </div>)}

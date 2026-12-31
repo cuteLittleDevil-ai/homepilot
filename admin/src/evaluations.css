@@ -49,3 +49,15 @@
 .eval-stages li::before { content:""; position:absolute; top:5px; left:-5px; width:8px; height:8px; border-radius:50%; background:#188979; }
 .eval-stages summary { cursor:pointer; color:#11685f; padding:4px 0; }
 .eval-stages .eval-line span { font-variant-numeric:tabular-nums; }
+.scene-criteria { padding:12px 14px; background:#f4f8fa; border:1px solid #dce7ed; border-radius:10px; font-size:13px; line-height:1.8; color:#37536a; overflow-wrap:anywhere; }
+.scene-criteria > b { font-size:14px; color:#135f58; margin-right:8px; }
+.scene-limit { color:#90501a; }
+.scene-role { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px; border-top:1px solid #dce7ed; padding-top:5px; margin-top:5px; }
+.scene-role .ant-tag { margin-left:6px; }
+@media(max-width:760px){
+ .eval-splits { width:100%; }
+ .eval-splits .ant-segmented-item { flex:1; }
+ .eval-splits .ant-segmented-item-label { padding:0 2px; font-size:12px; }
+}
+.scene-coverage { display:flex; gap:6px 20px; flex-wrap:wrap; font-size:13px; color:#37536a; }
+.scene-coverage b { color:#12675f; }
