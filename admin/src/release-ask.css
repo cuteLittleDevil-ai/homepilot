@@ -22,6 +22,7 @@
 .ask-page > a { color:#08786e; font-size:14px; }
 .ask-page header { margin:18px 0 22px; flex-wrap:wrap; }
 .ask-page .panel { margin:0; padding:20px; }
+.ask-input .ant-segmented { margin-bottom:14px; }
 .ask-input .release-examples { margin-top:14px; gap:8px; font-size:13px; }
 .ask-body { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(330px,1fr); gap:20px; align-items:start; margin-top:8px; }
 .ask-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; font-size:13px; }

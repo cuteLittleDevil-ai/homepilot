@@ -1,0 +1,15 @@
+.routing-hint { display:block; margin-top:12px; line-height:1.6; color:#52687e; }
+.routing-process { background:white; border:1px solid #dce6eb; border-radius:12px; padding:16px 20px; font-size:13px; color:#405a71; overflow-wrap:anywhere; line-height:1.6; }
+.routing-process > header,.routing-process > footer { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0; }
+.routing-process > header { justify-content:space-between; }
+.routing-process strong { color:#17334c; font-size:14px; }
+.routing-process ol { list-style:none; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:0; margin:12px 0; gap:16px; counter-reset:decision; }
+.routing-process li { counter-increment:decision; display:grid; grid-template-columns:24px 1fr; gap:4px 8px; align-content:start; }
+.routing-process li::before { content:counter(decision); background:#def4ef; color:#067467; border-radius:50%; text-align:center; font-weight:600; height:24px; line-height:24px; }
+.routing-process li b { color:#12675f; line-height:24px; }
+.routing-process li span { grid-column:2; }
+.routing-process > footer { border-top:1px solid #e0e8ef; padding-top:10px; }
+@media(max-width:760px){
+ .routing-process { padding:12px; }
+ .routing-process ol { grid-template-columns:1fr; gap:10px; }
+}
