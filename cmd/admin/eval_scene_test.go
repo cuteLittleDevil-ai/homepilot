@@ -21,8 +21,10 @@ func TestEvalSceneSnapshot(t *testing.T) {
 	if !slices.Equal(c.Gold, []string{"a", "b"}) {
 		t.Fatal(c.Gold)
 	}
-	if r.applyReview(0, evalReview{Query: c.Query, ReviewedAt: "now", Gold: []string{"c"}}) == nil {
-		t.Fatal("unrelated item accepted")
+	for _, ids := range [][]string{{"unknown"}, {"c", "c"}} {
+		if r.applyReview(0, evalReview{Query: c.Query, ReviewedAt: "now", Gold: ids}) == nil {
+			t.Fatal("invalid reference accepted", ids)
+		}
 	}
 	if r.applyReview(0, evalReview{Query: "换题", ReviewedAt: "now", Gold: []string{"a"}}) == nil {
 		t.Fatal("changed scenario accepted")
@@ -62,5 +64,27 @@ func TestEvalSceneFallbackAndMissingEvidence(t *testing.T) {
 	s.score(recommendationTrace{Recall: []recallRoute{{Name: "LightRAG", ids: []string{"1", "1", "2", "3", "4", "5", "6", "a"}}}}, []string{"a"}, []string{"a"})
 	if s.RouteOK != nil || len(s.Roles[0].Sources) != 0 || !s.Roles[0].Recommended {
 		t.Fatal(s)
+	}
+}
+
+func TestEvalSceneManualReference(t *testing.T) {
+	r := evalReport{Split: "scene"}
+	r.freeze([]evalProduct{{ID: "a", Name: "人体传感器", Codes: []string{"motion-detected"}}, {ID: "b", Name: "手动补充款"}})
+	c := &r.Cases[0]
+	want := []string{"b", "a"}
+	if err := r.applyReview(0, evalReview{Query: c.Query, ReviewedAt: "now", Gold: want}); err != nil {
+		t.Fatal(err)
+	}
+	tr := recommendationTrace{Recall: []recallRoute{{Name: "Vector", ids: []string{"b"}}, {Name: "Hybrid"}, {Name: "KG-RAG"}, {Name: "LightRAG"}}}
+	if err := r.record(recommendationAnswer{Trace: tr, Items: []recommendedProduct{{ID: "b"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.Gold, want) || c.Results[0].Matches != 1 || c.Results[5].Matches != 1 || r.Metrics[5].Violations != 0 {
+		t.Fatal(c)
+	}
+	for _, role := range c.Scene.Roles {
+		if role.Recommended || len(role.Sources) != 0 {
+			t.Fatal("manual reference counted as a capability", role)
+		}
 	}
 }

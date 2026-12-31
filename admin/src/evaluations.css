@@ -61,3 +61,12 @@
 }
 .scene-coverage { display:flex; gap:6px 20px; flex-wrap:wrap; font-size:13px; color:#37536a; }
 .scene-coverage b { color:#12675f; }
+.eval-answer+.eval-answer { border-top:1px solid #dce6ed; padding-top:10px; }
+.eval-answer-title { display:flex; align-items:center; justify-content:space-between; gap:8px; overflow-wrap:anywhere; }
+.eval-move { display:flex; gap:6px; flex-shrink:0; }
+.eval-answer summary { cursor:pointer; color:#12675f; margin-top:4px; font-size:12px; }
+@media(max-width:600px){
+ .eval-answer-title { flex-wrap:wrap; }
+ .eval-move .ant-btn { min-width:32px; height:32px; }
+ .eval-evidence { max-height:33vh; }
+}

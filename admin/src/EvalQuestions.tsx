@@ -1,5 +1,6 @@
 import {SceneCriteria,setName,type Scene} from './EvalScene'
 import {useState} from 'react'
+import {ArrowDownOutlined,ArrowUpOutlined,VerticalAlignTopOutlined} from '@ant-design/icons'
 import {Alert,App,Button,Checkbox,Input,Modal,Segmented,Select,Tag} from 'antd'
 import './evaluations.css'
 import {api,date,useData} from './api'
@@ -30,6 +31,15 @@ function Review({version,split,dataset,index,initialQuery,close,continuous,done}
  const pending=!empty&&!gold.length
  const [busy,wait]=useState(false)
  const [error,setError]=useState('')
+ const suggested=q?.scene&&new Set(q.scene.roles.flatMap(role=>role.ids??[]))
+ const products=new Map(dataset.products.map(p=>[p.ID,p]))
+ function move(from:number,to:number){
+  if(busy||from===to||to<0||to>=gold.length)return
+  const next=[...gold]
+  const [id]=next.splice(from,1)
+  next.splice(to,0,id)
+  select(next)
+ }
  async function save(){
   if(busy)return
   wait(true)
@@ -53,12 +63,28 @@ function Review({version,split,dataset,index,initialQuery,close,continuous,done}
    <Input.TextArea readOnly={!!q?.scene} aria-label="评测问题" placeholder="请输入要评测的商品问题" value={query} maxLength={200} autoSize onChange={e=>edit(e.target.value)}/>
    {create&&<small>{source==='ask'&&'已带入原问题，请独立判断参考答案。'}暂不选商品可保存为待补答案，补齐前不计分。</small>}
    <Checkbox checked={empty} onChange={e=>mark(e.target.checked)}>此题在该版本下应不推荐任何商品</Checkbox>
-   <Select mode="multiple" aria-label="可接受的商品" value={empty?[]:gold} disabled={empty} onChange={select}
+   {suggested&&<small>{empty?'取消勾选“不推荐任何商品”后可添加答案。':`添加参考商品 · 可搜索 V${version} 全部 ${dataset.products.length} 款商品，未匹配预设条件的商品也可以保存。`}</small>}
+   <Select mode="multiple" aria-label="可接受的商品" value={empty?[]:gold} disabled={empty||busy} maxTagCount={3} onChange={select}
      placeholder="搜索品名、型号或能力代码，可选多款" showSearch={{optionFilterProp:'search'}}
-     options={dataset.products.filter(p=>!q?.scene||q.scene.roles.some(r=>r.ids?.includes(p.ID))).map(p=>({value:p.ID,label:describe(p),search:[describe(p),p.Model,...p.Codes].join(' ')}))}/>
-   {!empty&&gold.length>0&&<div className="eval-evidence">{dataset.products.filter(p=>gold.includes(p.ID)).map(p=><div key={p.ID}>
-    <b>{describe(p)}</b><br/><small>{p.Codes.length?p.Codes.join(' · '):'无正式能力声明'}</small>
-   </div>)}</div>}
+     options={dataset.products.map(p=>({value:p.ID,label:describe(p)+(suggested&&!suggested.has(p.ID)?' · 未匹配预设条件':''),search:[describe(p),p.Model,...p.Codes].join(' ')}))}/>
+   {!empty&&gold.length>0&&<>
+    {gold.length>1&&<small>参考答案顺序 · 可置顶、上移或下移。顺序仅用于展示，不影响评测得分。</small>}
+    <div className="eval-evidence">{gold.map((id,i)=>{
+     const p=products.get(id)!
+     return <div key={id} className="eval-answer">
+      <div className="eval-answer-title">
+       <b>{i+1}. {describe(p)}</b>
+       {gold.length>1&&<div className="eval-move">
+        <Button size="small" title="置顶" aria-label={`置顶第 ${i+1} 款`} icon={<VerticalAlignTopOutlined/>} disabled={busy||i===0} onClick={()=>move(i,0)}/>
+        <Button size="small" title="上移" aria-label={`上移第 ${i+1} 款`} icon={<ArrowUpOutlined/>} disabled={busy||i===0} onClick={()=>move(i,i-1)}/>
+        <Button size="small" title="下移" aria-label={`下移第 ${i+1} 款`} icon={<ArrowDownOutlined/>} disabled={busy||i===gold.length-1} onClick={()=>move(i,i+1)}/>
+       </div>}
+      </div>
+      {suggested&&!suggested.has(id)&&<small className="scene-limit">人工补充 · 计入商品命中，不计入预设能力覆盖。</small>}
+      <details><summary>能力声明（{p.Codes.length}）</summary><small>{p.Codes.length?p.Codes.join(' · '):'无正式能力声明'}</small></details>
+     </div>
+    })}</div>
+   </>}
    <Input.TextArea aria-label="审核依据" value={note} maxLength={500} autoSize={{minRows:2,maxRows:5}} placeholder="审核依据或例外，例如为什么应当留空" onChange={e=>explain(e.target.value)}/>
    <small>保存后仅影响该正式版本和题集的后续评测，已有报告保留原答案。</small>
    {error&&<Alert type="error" title={error}/>}
@@ -108,7 +134,7 @@ export function EvalQuestions({version,split,onSaved}:{version:number;split:stri
    {split!=='scene'&&<Button type="primary" onClick={()=>pick('new')}>新增题目</Button>}
   </div>
   {pending>0&&<small>{pending} 题待补答案，本次可评测 {data.cases.length-pending} 题。</small>}
-  {split==='scene'?<small>场景题按固定问题核对候选商品。题干、预期首轮和证据要求保持一致，可调整候选和审核依据。目录声明只用于评测检索覆盖。</small>:<small>内置题初稿按正式目录规则生成，未经人工确认的题目仅供试跑。可修改问题、增减可接受的商品，或明确要求留空。</small>}
+  {split==='scene'?<small>场景题按固定问题核对候选商品。题干、预期首轮和证据要求保持一致，可从当前版本全部商品中补充答案。人工补充款计入商品命中，能力覆盖仍按预设条件核对。</small>:<small>内置题初稿按正式目录规则生成，未经人工确认的题目仅供试跑。可修改问题、增减可接受的商品，或明确要求留空。</small>}
   <div className="eval-line">
    <Segmented value={group} onChange={setGroup} options={[{value:'todo',label:'待审核 · '+todo.length},{value:'done',label:'已审核 · '+reviewed}]}/>
    {group==='todo'&&todo.length>0&&<Button onClick={()=>{setContinuous(true);pick(todo[0].i)}}>连续审核</Button>}

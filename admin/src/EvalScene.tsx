@@ -6,11 +6,13 @@ export const setName=(s:string)=>s==='scene'?'场景集':s==='dev'?'开发集':'
 const lightOnly=(r:Role)=>r.sources?.length===1&&r.sources[0]==='LightRAG'
 
 export function SceneCriteria({scene:s,scored=false,gold}:{scene:Scene;scored?:boolean;gold:string[]}){
+ const manual=gold.filter(id=>!s.roles.some(role=>role.ids?.includes(id))).length
  return <section className="scene-criteria">
   <b>预期首轮 · {s.expected.join(' / ')}</b>
   {s.routeOK!=null&&<Tag color={s.routeOK?'cyan':'orange'}>{s.routeOK?'路由符合预期':'路由偏离预期'}</Tag>}
   <div>必要证据 · {s.required}</div>
   <div className="scene-limit">禁止推断 · {s.forbidden}</div>
+  {manual>0&&<div className="scene-limit">人工补充 {manual} 款未匹配预设条件的商品，仅计入商品指标。</div>}
   {s.roles.map(role=>{
    const n=role.ids?.filter(id=>gold.includes(id)).length??0
    return <div className="scene-role" key={role.category+role.code}>
