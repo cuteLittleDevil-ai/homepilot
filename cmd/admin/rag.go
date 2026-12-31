@@ -59,7 +59,7 @@ select p.batch_id, json_build_object(
 ) as doc from products p)
 select coalesce(json_agg(doc order by batch_id),'[]') from evidence`
 
-const ragURL = "http://127.0.0.1:8000"
+var ragURL = "http://127.0.0.1:8000"
 
 // Full OCR batches can take longer than interactive searches on CPU.
 const ragBuildTimeout = 3 * time.Minute

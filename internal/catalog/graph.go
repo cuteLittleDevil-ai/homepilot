@@ -43,10 +43,13 @@ func graphDriver() (neo4j.Driver, error) {
 	if password == "" || strings.ContainsAny(password, "\r\n") {
 		return nil, errors.New("expected a single Neo4j password")
 	}
+	host := "127.0.0.1"
 	if os.Getenv("HOMEPILOT_ISOLATED") == "1" {
 		port = "27687"
+	} else if os.Getenv("HOMEPILOT_COMPOSE") == "1" && mode != "desktop" {
+		host, port = "neo4j", "7687"
 	}
-	return neo4j.NewDriver("bolt://127.0.0.1:"+port, neo4j.BasicAuth("neo4j", password, ""), func(c *config.Config) {
+	return neo4j.NewDriver("bolt://"+host+":"+port, neo4j.BasicAuth("neo4j", password, ""), func(c *config.Config) {
 		c.MaxTransactionRetryTime = 3 * time.Second
 		c.SocketConnectTimeout = 5 * time.Second
 	})

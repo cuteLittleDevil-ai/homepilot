@@ -52,3 +52,6 @@ go.work.sum
 
 # Rebuildable local Qdrant index
 /.rag/
+
+# Container deployment state
+/deploy-data/

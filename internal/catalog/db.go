@@ -12,11 +12,13 @@ func Open(ctx context.Context) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	port := "5432"
+	host, port := "127.0.0.1", "5432"
 	if os.Getenv("HOMEPILOT_ISOLATED") == "1" {
 		port = "25432"
+	} else if os.Getenv("HOMEPILOT_COMPOSE") == "1" {
+		host = "postgres"
 	}
-	cfg, err := pgxpool.ParseConfig("host=127.0.0.1 port=" + port + " user=homepilot dbname=homepilot sslmode=disable connect_timeout=5")
+	cfg, err := pgxpool.ParseConfig("host=" + host + " port=" + port + " user=homepilot dbname=homepilot sslmode=disable connect_timeout=5")
 	if err != nil {
 		return nil, err
 	}

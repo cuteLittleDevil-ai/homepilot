@@ -144,3 +144,24 @@ func TestIsolatedCatalogSections(t *testing.T) {
 		t.Fatal("catalog sections disagree with overview")
 	}
 }
+
+func TestAdminEndpoints(t *testing.T) {
+	for _, tc := range []struct{ mode, listen, rag string }{
+		{"", "127.0.0.1:8090", "http://127.0.0.1:8000"},
+		{"true", "127.0.0.1:8090", "http://127.0.0.1:8000"},
+		{"1", "0.0.0.0:8090", "http://rag:8000"},
+	} {
+		t.Setenv("HOMEPILOT_COMPOSE", tc.mode)
+		listen, host, rag := adminEndpoints(8090)
+		if listen != tc.listen || host != "127.0.0.1:8090" || rag != tc.rag {
+			t.Fatal(tc.mode, listen, host, rag)
+		}
+		req := httptest.NewRequest("GET", "http://"+host+"/", nil)
+		req.Header.Set("Origin", "http://other.test")
+		w := httptest.NewRecorder()
+		server{}.routes(host).ServeHTTP(w, req)
+		if w.Code != 403 {
+			t.Fatal(w.Code)
+		}
+	}
+}

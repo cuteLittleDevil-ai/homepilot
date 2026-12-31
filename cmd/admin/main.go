@@ -24,10 +24,19 @@ type server struct {
 	autoRAG bool
 }
 
+func adminEndpoints(port int) (listen, originHost, retrieval string) {
+	originHost = fmt.Sprintf("127.0.0.1:%d", port)
+	if os.Getenv("HOMEPILOT_COMPOSE") == "1" {
+		return fmt.Sprintf("0.0.0.0:%d", port), originHost, "http://rag:8000"
+	}
+	return originHost, originHost, "http://127.0.0.1:8000"
+}
+
 func main() {
-	port := flag.Int("port", 8090, "loopback port")
+	port := flag.Int("port", 8090, "HTTP port")
 	flag.Parse()
-	addr := fmt.Sprintf("127.0.0.1:%d", *port)
+	listen, addr, retrieval := adminEndpoints(*port)
+	ragURL = retrieval
 	db, err := catalog.Open(context.Background())
 	if err != nil {
 		slog.Error("PostgreSQL 连接失败", "errorType", fmt.Sprintf("%T", err))
@@ -52,7 +61,7 @@ func main() {
 	if err := db.QueryRow(context.Background(), "select to_regclass('catalog.rag_outbox') is not null").Scan(&s.autoRAG); err != nil || !s.autoRAG {
 		slog.Warn("检索自动同步未启动，请检查数据库及 002_rag_outbox.sql")
 	}
-	h := &http.Server{Addr: addr, Handler: s.routes(addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	h := &http.Server{Addr: listen, Handler: s.routes(addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	logRAGStartup()
 	go watchLightExports(context.Background())
 	if s.autoRAG {

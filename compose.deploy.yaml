@@ -1,0 +1,62 @@
+# Overlay for compose.yaml. Keep volumes separate from the development stack.
+name: homepilot-deploy
+
+services:
+  postgres:
+    ports: !reset []
+    restart: unless-stopped
+
+  qdrant:
+    ports: !reset []
+    restart: unless-stopped
+
+  neo4j:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      NEO4J_server_bolt_advertised__address: neo4j:7687
+    command:
+      - |
+        if [ "$$NEO4J_ACCEPT_LICENSE_AGREEMENT" != yes ]; then
+          echo 'A production Neo4j Enterprise license and explicit acceptance are required.' >&2
+          exit 1
+        fi
+        NEO4J_AUTH=$$(cat /run/secrets/neo4j_auth)
+        export NEO4J_AUTH
+        exec /startup/docker-entrypoint.sh neo4j
+
+  rag:
+    build: !reset null
+    image: cdcddcdc/homepilot-rag:${HOMEPILOT_VERSION:?Set HOMEPILOT_VERSION without v}
+    ports: !reset []
+    restart: unless-stopped
+
+  admin:
+    image: cdcddcdc/homepilot:${HOMEPILOT_VERSION:?Set HOMEPILOT_VERSION without v}
+    restart: unless-stopped
+    user: "${HOMEPILOT_UID:-1000}:${HOMEPILOT_GID:-1000}"
+    environment:
+      HOMEPILOT_COMPOSE: "1"
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:8090:8090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      rag:
+        condition: service_healthy
+    secrets:
+      - source: postgres_password
+        target: /app/.secrets/postgres_password
+      - source: neo4j_auth
+        target: /app/.secrets/neo4j_auth
+    volumes:
+      - ./deploy-data/collector:/app/.collector
+      - ./deploy-data/rag:/app/.rag
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10

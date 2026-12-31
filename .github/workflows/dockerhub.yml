@@ -1,0 +1,71 @@
+name: Publish Docker Hub images
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Extract version
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            exit 1
+          fi
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: cdcddcdc
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Look up the image for this RAG source tree
+        id: rag
+        shell: bash
+        run: |
+          source_image="cdcddcdc/homepilot-rag:src-$(git rev-parse HEAD:rag)"
+          echo "image=$source_image" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect --raw "$source_image" |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | (index("amd64") != null and index("arm64") != null)' >/dev/null; then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test retrieval service
+        env:
+          SOURCE_IMAGE: ${{ steps.rag.outputs.image }}
+          REUSE: ${{ steps.rag.outputs.reuse }}
+        run: |
+          if [[ "$REUSE" == true ]]; then
+            docker pull "$SOURCE_IMAGE"
+          else
+            SOURCE_IMAGE=rag-test
+            docker buildx build --load -t "$SOURCE_IMAGE" ./rag
+            docker buildx build --platform linux/amd64,linux/arm64 --output type=cacheonly ./rag
+          fi
+          docker run --rm --network none -v "$PWD/rag:/tests:ro" -w /tmp "$SOURCE_IMAGE" python -B -m unittest discover -s /tests
+      - name: Publish versioned images and update latest
+        env:
+          SOURCE_IMAGE: ${{ steps.rag.outputs.image }}
+          REUSE: ${{ steps.rag.outputs.reuse }}
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 --push -t "cdcddcdc/homepilot:$VERSION" .
+          if [[ "$REUSE" == true ]]; then
+            docker buildx imagetools create -t "cdcddcdc/homepilot-rag:$VERSION" "$SOURCE_IMAGE"
+          else
+            docker buildx build --platform linux/amd64,linux/arm64 --push -t "cdcddcdc/homepilot-rag:$VERSION" -t "$SOURCE_IMAGE" ./rag
+          fi
+          for image in cdcddcdc/homepilot cdcddcdc/homepilot-rag; do
+            docker buildx imagetools create -t "$image:latest" "$image:$VERSION"
+          done

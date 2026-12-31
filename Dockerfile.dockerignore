@@ -1,0 +1,10 @@
+**
+!go.mod
+!go.sum
+!cmd/**
+!internal/**
+!admin/package*.json
+!admin/index.html
+!admin/tsconfig.json
+!admin/src/**
+!db/neo4j/**

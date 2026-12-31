@@ -71,3 +71,40 @@ func TestDesktopCredentialBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestComposeDatabaseTargets(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOMEPILOT_GRAPH", "docker")
+	t.Setenv("HOMEPILOT_COMPOSE", "1")
+	if err := os.Mkdir(".secrets", 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{"postgres_password": "fixture", "neo4j_auth": "neo4j/fixture"} {
+		if err := os.WriteFile(".secrets/"+name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		isolated, graph, pg string
+		port                uint16
+	}{
+		{"", "neo4j:7687", "postgres", 5432},
+		{"1", "127.0.0.1:27687", "127.0.0.1", 25432},
+	} {
+		t.Setenv("HOMEPILOT_ISOLATED", tc.isolated)
+		driver, err := graphDriver()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer driver.Close(t.Context())
+		db, err := Open(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		cfg := db.Config().ConnConfig
+		if driver.Target().Host != tc.graph || cfg.Host != tc.pg || cfg.Port != tc.port {
+			t.Fatal(driver.Target().Host, cfg.Host, cfg.Port)
+		}
+	}
+}
