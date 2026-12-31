@@ -12,9 +12,9 @@ const describe=(p:Product)=>[p.Name,p.SKU||p.Model,p.Price==null?'价格未知':
 
 const casesPath=(version:number,split:string)=>'evaluations/cases?version='+version+'&split='+split
 export const sourceName=(q:Question)=>q.source==='ask'?'问答转入':q.source==='manual'?'手动新增':'规则生成'
-type EditorProps={version:number;split:string;dataset:Dataset;index?:number;initialQuery?:string;close:()=>void;done:(target:string)=>void}
+type EditorProps={version:number;split:string;dataset:Dataset;index?:number;initialQuery?:string;close:()=>void;continuous?:boolean;done:(target:string,saved:Dataset)=>void}
 
-function Review({version,split,dataset,index,initialQuery,close,done}:EditorProps){
+function Review({version,split,dataset,index,initialQuery,close,continuous,done}:EditorProps){
  const {message}=App.useApp()
  const create=index==null
  const q=create?undefined:dataset.cases[index],rule=create?undefined:dataset.rules[index]
@@ -33,13 +33,13 @@ function Review({version,split,dataset,index,initialQuery,close,done}:EditorProp
   if(busy)return
   wait(true)
   try{
-   await api(casesPath(version,target),{create,index,...(source?{source,kind,difficulty}:{}),pending,query,empty,gold:empty?[]:gold,note,revision:dataset.revision,reviewedAt:q?.reviewedAt??''})
+   const saved=await api<Dataset>(casesPath(version,target),{create,index,...(source?{source,kind,difficulty}:{}),pending,query,empty,gold:empty?[]:gold,note,revision:dataset.revision,reviewedAt:q?.reviewedAt??''})
    message.success('已保存至 V'+version+(target==='dev'?' 开发集':' 测试集')+(pending?'，待补答案':''))
-   done(target)
+   done(target,saved)
   }catch(e){setError((e as Error).message);wait(false)}
  }
  const basis=rule&&[rule.Name&&'品名含「'+rule.Name+'」',rule.Model,rule.Capability,rule.MaxFen>0&&'参考价 ≤ '+price(rule.MaxFen)].filter(Boolean)
- return <Modal open width={740} title={(create?source==='ask'?'问答转评测':'新增题目':'人工审核 · 第 '+(index+1)+' 题')+' · V'+version} okText={pending&&create?'保存为待补答案':'确认题目和答案'} cancelText="取消"
+ return <Modal open width={740} title={(create?source==='ask'?'问答转评测':'新增题目':'人工审核 · 第 '+(index+1)+' 题')+' · V'+version} okText={continuous&&dataset.cases.some((item,i)=>i!==index&&!item.reviewedAt)?'确认并审核下一题':pending&&create?'保存为待补答案':'确认题目和答案'} cancelText="取消"
    onCancel={()=>!busy&&close()} confirmLoading={busy} okButtonProps={{disabled:!query.trim()||(!create&&pending)}} onOk={save}>
   <div className="eval-editor">
    {create&&<Segmented value={target} onChange={setTarget} options={[{value:'dev',label:'开发集'},{value:'test',label:'测试集'}]}/>}
@@ -64,17 +64,41 @@ function Review({version,split,dataset,index,initialQuery,close,done}:EditorProp
  </Modal>
 }
 
+function orderedRows(data:Dataset){
+ const rows=data.cases.map((q,i)=>({q,i}))
+ return [...rows.slice(data.rules.length).reverse(),...rows.slice(0,data.rules.length)]
+}
+
 export function EvalQuestions({version,split,onSaved}:{version:number;split:string;onSaved:(target:string)=>void}){
- const [revision,reload]=useState(0)
- const path=casesPath(version,split)
- const {data,error}=useData<Dataset>(path,revision)
+ const {data:initial,error}=useData<Dataset>(casesPath(version,split))
+ const [saved,setSaved]=useState<Dataset>()
+ const data=saved??initial
+ const [group,setGroup]=useState('todo')
+ const [continuous,setContinuous]=useState(false)
  const [index,pick]=useState<number|'new'>()
  if(error)return <Alert type="error" title={error}/>
  if(!data)return <section className="panel">正在读取评测题…</section>
  const reviewed=data.cases.filter(q=>q.reviewedAt).length
  const pending=data.cases.filter(q=>q.pending).length
- const rows=data.cases.map((q,i)=>({q,i}))
- const ordered=[...rows.slice(data.rules.length).reverse(),...rows.slice(0,data.rules.length)]
+ const ordered=orderedRows(data)
+ const todo=ordered.filter(({q})=>!q.reviewedAt)
+ const visible=group==='todo'?todo:ordered.filter(({q})=>q.reviewedAt)
+ function close(){
+  setContinuous(false)
+  pick(undefined)
+ }
+ function done(target:string,updated:Dataset){
+  onSaved(target)
+  if(target===split){
+   setSaved(updated)
+   if(index==='new')setGroup(updated.cases.at(-1)?.reviewedAt?'done':'todo')
+   if(continuous){
+    const next=orderedRows(updated).find(({q})=>!q.reviewedAt)
+    if(next){pick(next.i);return}
+   }
+  }
+  close()
+ }
  const names=new Map(data.products.map(p=>[p.ID,p.Name]))
  return <section className="panel">
   <div className="eval-line"><h3>题目与参考答案 · V{version}</h3>
@@ -83,7 +107,12 @@ export function EvalQuestions({version,split,onSaved}:{version:number;split:stri
   </div>
   {pending>0&&<small>{pending} 题待补答案，本次可评测 {data.cases.length-pending} 题。</small>}
   <small>内置题初稿按正式目录规则生成，未经人工确认的题目仅供试跑。可修改问题、增减可接受的商品，或明确要求留空。</small>
-  {ordered.map(({q,i})=><div key={i} className="eval-question">
+  <div className="eval-line">
+   <Segmented value={group} onChange={setGroup} options={[{value:'todo',label:'待审核 · '+todo.length},{value:'done',label:'已审核 · '+reviewed}]}/>
+   {group==='todo'&&todo.length>0&&<Button onClick={()=>{setContinuous(true);pick(todo[0].i)}}>连续审核</Button>}
+  </div>
+  {!visible.length&&<small>{group==='todo'?'本题集已全部审核，可在「已审核」中修改标注。':'暂无已审核题目。'}</small>}
+  {visible.map(({q,i})=><div key={i} className="eval-question">
    <div className="eval-line"><b>{i+1}. {q.query}</b>
     <Button size="small" onClick={()=>pick(i)}>{q.pending?'补充答案':q.reviewedAt?'修改标注':'审核答案'}</Button>
    </div>
@@ -91,7 +120,7 @@ export function EvalQuestions({version,split,onSaved}:{version:number;split:stri
    <div>{q.pending?<Tag color="orange">待补答案 · 暂不计分</Tag>:q.gold.length?q.gold.map(id=><Tag key={id} title={id}>{names.get(id)}</Tag>):<Tag color="orange">预期不推荐商品</Tag>}</div>
    {q.note&&<small>{q.note}</small>}
   </div>)}
-  {index!=null&&<Review dataset={data} index={index==='new'?undefined:index} version={version} split={split} close={()=>pick(undefined)} done={target=>{pick(undefined);reload(v=>v+1);onSaved(target)}}/>}
+  {index!=null&&<Review key={index} continuous={continuous} dataset={data} index={index==='new'?undefined:index} version={version} split={split} close={close} done={done}/>}
  </section>
 }
 
