@@ -38,3 +38,14 @@
  .eval-detail small { display:inline; margin-left:8px; }
  .eval-controls .ant-select,.eval-controls .ant-btn { width:100%; }
 }
+.eval-row { overflow-wrap:anywhere; }
+.eval-path { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; font-size:12px; color:#506880; margin-top:6px; }
+.eval-path b { background:#e2f4f0; color:#11685f; font-weight:500; padding:2px 8px; border-radius:5px; }
+.eval-stages { font-size:13px; color:#38516a; overflow-wrap:anywhere; }
+.eval-stages>strong { color:#17334c; font-size:14px; }
+.eval-stages ol { padding:0; margin:12px 0 0 5px; list-style:none; }
+.eval-stages li { border-left:2px solid #d7e8e6; padding:0 0 12px 16px; position:relative; }
+.eval-stages li:last-child { border-color:transparent; padding-bottom:0; }
+.eval-stages li::before { content:""; position:absolute; top:5px; left:-5px; width:8px; height:8px; border-radius:50%; background:#188979; }
+.eval-stages summary { cursor:pointer; color:#11685f; padding:4px 0; }
+.eval-stages .eval-line span { font-variant-numeric:tabular-nums; }

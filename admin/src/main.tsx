@@ -186,7 +186,7 @@ const pages = [
     id: 'evaluations',
     title: '评测中心',
     icon: BarChartOutlined,
-    hint: '在同一正式快照上比较四路检索、RRF 融合与最终推荐',
+    hint: '在同一正式快照上评测四路全量与自适应检索',
     view: (rev: number) => <Evaluations key={rev} />,
   },
 ]
