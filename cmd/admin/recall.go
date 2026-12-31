@@ -19,6 +19,7 @@ const recallLimit = 10
 
 type recallRoute struct {
 	Name    string  `json:"name"`
+	Skipped bool    `json:"skipped,omitempty"`
 	MS      float64 `json:"ms"`
 	Count   int     `json:"count"`
 	Message string  `json:"message,omitempty"`
@@ -40,44 +41,52 @@ type fusionRow struct {
 
 // Vector and Hybrid share the same dense retrieval. The graph lookups can
 // run independently once the release snapshot has been pinned.
-func (s server) recall(ctx context.Context, version int64, snapshot, query string, products []recommendedProduct) []recallRoute {
-	routes := []recallRoute{{Name: "Vector"}, {Name: "Hybrid"}, {Name: "KG-RAG"}, {Name: "LightRAG"}}
+func (s server) recall(ctx context.Context, version int64, snapshot, query string, products []recommendedProduct, plan retrievalPlan, routes []recallRoute) {
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		start := time.Now()
-		body, _ := json.Marshal(map[string]any{"release": version, "query": query, "topK": recallLimit})
-		response, status := callRAG(ctx, ragHTTP, "/search", body)
-		message := ""
-		if status != http.StatusOK {
-			message = fmt.Sprintf("本地索引检索失败（HTTP %d）", status)
-		} else {
-			message = s.indexRanks(ctx, version, snapshot, response, routes[:2])
-		}
-		if message != "" {
-			for i := range 2 {
-				routes[i].Message = message
-				routes[i].MS = time.Since(start).Seconds() * 1000
-				routes[i].ids = nil
+	if plan.index {
+		routes[0].Skipped = false
+		routes[1].Skipped = false
+		wg.Go(func() {
+			start := time.Now()
+			body, _ := json.Marshal(map[string]any{"release": version, "query": query, "topK": recallLimit})
+			response, status := callRAG(ctx, ragHTTP, "/search", body)
+			message := ""
+			if status != http.StatusOK {
+				message = fmt.Sprintf("本地索引检索失败（HTTP %d）", status)
+			} else {
+				message = s.indexRanks(ctx, version, snapshot, response, routes[:2])
 			}
-		}
-	})
-	wg.Go(func() {
-		start := time.Now()
-		routes[2].ids, routes[2].Message = graphRanks(ctx, version, query, products)
-		routes[2].MS = time.Since(start).Seconds() * 1000
-	})
-	wg.Go(func() {
-		start := time.Now()
-		result := s.compareLight(ctx, snapshot, query, recallLimit, version)
-		routes[3].MS = time.Since(start).Seconds() * 1000
-		routes[3].Message, _ = result["message"].(string)
-		hits, _ := result["rows"].([]lightHit)
-		for _, hit := range hits {
-			routes[3].ids = append(routes[3].ids, hit.ID)
-		}
-	})
+			if message != "" {
+				for i := range 2 {
+					routes[i].Message = message
+					routes[i].MS = time.Since(start).Seconds() * 1000
+					routes[i].ids = nil
+				}
+			}
+		})
+	}
+	if plan.graph {
+		routes[2].Skipped = false
+		wg.Go(func() {
+			start := time.Now()
+			routes[2].ids, routes[2].Message = graphRanks(ctx, version, query, products)
+			routes[2].MS = time.Since(start).Seconds() * 1000
+		})
+	}
+	if plan.light {
+		routes[3].Skipped = false
+		wg.Go(func() {
+			start := time.Now()
+			result := s.compareLight(ctx, snapshot, query, recallLimit, version)
+			routes[3].MS = time.Since(start).Seconds() * 1000
+			routes[3].Message, _ = result["message"].(string)
+			hits, _ := result["rows"].([]lightHit)
+			for _, hit := range hits {
+				routes[3].ids = append(routes[3].ids, hit.ID)
+			}
+		})
+	}
 	wg.Wait()
-	return routes
 }
 
 func (s server) indexRanks(ctx context.Context, version int64, snapshot string, response map[string]json.RawMessage, routes []recallRoute) string {
@@ -156,6 +165,7 @@ func (t *recommendationTrace) fuse(products []recommendedProduct) []recommendedP
 	}
 	for i := range t.Recall {
 		route := &t.Recall[i]
+		route.Count = 0 // Re-fusion after a supplement must not count the first round twice.
 		if route.Message != "" {
 			continue
 		}

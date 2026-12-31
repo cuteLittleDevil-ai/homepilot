@@ -45,11 +45,21 @@ type recommendedProduct struct {
 	Score      float64  `json:"score"`
 }
 
+type stepRecall struct {
+	Name    string   `json:"name"`
+	Count   int      `json:"count"`
+	MS      float64  `json:"ms"`
+	Message string   `json:"message,omitempty"`
+	IDs     []string `json:"ids,omitempty"`
+}
+
 type recommendationStep struct {
-	Name   string  `json:"name"`
-	MS     float64 `json:"ms"`
-	Detail string  `json:"detail"`
-	Failed bool    `json:"failed,omitempty"`
+	Routes  []stepRecall `json:"routes,omitempty"`
+	Filters []filterStep `json:"filters,omitempty"`
+	Name    string       `json:"name"`
+	MS      float64      `json:"ms"`
+	Detail  string       `json:"detail"`
+	Failed  bool         `json:"failed,omitempty"`
 }
 
 type filterStep struct {
@@ -60,6 +70,7 @@ type filterStep struct {
 }
 
 type recommendationTrace struct {
+	Routing    *routingDecision     `json:"routing,omitempty"`
 	Recall     []recallRoute        `json:"recall,omitempty"`
 	Fusion     []fusionRow          `json:"fusion,omitempty"`
 	Snapshot   string               `json:"snapshot,omitempty"`
@@ -75,11 +86,38 @@ func (t *recommendationTrace) step(name, detail string) {
 	now := time.Now()
 	t.Steps = append(t.Steps, recommendationStep{Name: name, Detail: detail, MS: now.Sub(t.since).Seconds() * 1000})
 	t.since = now
+	if t.Routing != nil && name == "条件筛选" {
+		t.Steps[len(t.Steps)-1].Filters = t.Filters
+	}
+}
+
+// Snapshot only sources called in this round. The fusion pool includes prior rounds too.
+func (t *recommendationTrace) recordRound(plan retrievalPlan) {
+	step := &t.Steps[len(t.Steps)-1]
+	for i, active := range [...]bool{plan.index, plan.index, plan.graph, plan.light} {
+		if !active {
+			continue
+		}
+		route := t.Recall[i]
+		entry := stepRecall{Name: route.Name, Count: route.Count, MS: route.MS, Message: route.Message}
+		if route.Message == "" {
+			for _, id := range route.ids {
+				if !slices.Contains(entry.IDs, id) {
+					entry.IDs = append(entry.IDs, id)
+				}
+				if len(entry.IDs) == 6 {
+					break
+				}
+			}
+		}
+		step.Routes = append(step.Routes, entry)
+	}
 }
 
 type recommendationRequest struct {
-	Version int64
-	Query   string
+	Adaptive bool
+	Version  int64
+	Query    string
 }
 type recommendationAnswer struct {
 	Version int64                `json:"version"`
@@ -162,30 +200,82 @@ func (s server) runRecommendation(parent context.Context, req recommendationRequ
 	}
 	trace.Snapshot = snapshot
 	trace.step("正式索引", fmt.Sprintf("锁定 V%d 快照 %s", req.Version, snapshot[:10]))
-	trace.Recall = s.recall(ctx, req.Version, snapshot, query, products)
-	trace.step("并行召回", "KG-RAG 保留所有匹配，其他各取前 10。Hybrid 耗时包含 Vector，分项并行执行，不能相加。")
-	pool := trace.fuse(products)
-	if len(pool) == 0 && !slices.ContainsFunc(trace.Recall, func(r recallRoute) bool { return r.Message == "" }) {
-		return stop(503, "融合排名", "没有可用的召回结果，请检查各路状态。")
+	plan := retrievalPlan{index: true, graph: true, light: true}
+	trace.Recall = []recallRoute{{Name: "Vector", Skipped: true}, {Name: "Hybrid", Skipped: true}, {Name: "KG-RAG", Skipped: true}, {Name: "LightRAG", Skipped: true}}
+	if req.Adaptive {
+		plan = planRetrieval(query)
+		trace.Routing = &routingDecision{Checks: plan.checks, Reason: plan.reason, Routes: plan.sources()}
+		trace.step("查询路由", plan.reason+" · "+strings.Join(trace.Routing.Routes, " / "))
+		trace.Routing.MS = trace.Steps[len(trace.Steps)-1].MS
+		if !plan.index && !plan.graph && !plan.light {
+			items := trace.filterProducts(query, products, members)
+			trace.Candidates = len(items)
+			trace.Routing.Review = fmt.Sprintf("正式目录筛选后剩余 %d 款", len(items))
+			trace.Routing.LightStatus = "跳过"
+			trace.Routing.LightDetail = "型号限定了查询范围，仅核对目录和能力。"
+			trace.step("条件筛选", fmt.Sprintf("正式目录 %d 款 → %d 款，按型号直接匹配，最多返回 3 款", len(products), len(items)))
+			trace.ServerMS = time.Since(start).Seconds() * 1000
+			return 200, recommendationAnswer{Version: req.Version, Trace: trace, Items: items[:min(3, len(items))]}
+		}
 	}
-	trace.step("RRF 融合", fmt.Sprintf("按商品 ID 去重，得到 %d 款", len(pool)))
-	items := trace.filterProducts(query, pool, members)
-	for _, p := range items {
-		trace.Fusion[p.FusionRank-1].Eligible = true
-	}
-	trace.Candidates = len(items)
-	trace.step("条件筛选", fmt.Sprintf("%d 款 → %d 款", len(pool), len(items)))
-	if len(items) > 0 {
-		texts := []string{query}
+	var items []recommendedProduct
+	for {
+		s.recall(ctx, req.Version, snapshot, query, products, plan, trace.Recall)
+		trace.step("并行召回", strings.Join(plan.sources(), " / "))
+		trace.Fusion = nil
+		trace.Filters = []filterStep{}
+		trace.MinScore = 0
+		pool := trace.fuse(slices.Clone(products))
+		if req.Adaptive {
+			trace.recordRound(plan)
+		}
+		if req.Adaptive && plan.light {
+			trace.Routing.recordLight(trace.Recall[3])
+			if trace.Routing.Fallback == "" {
+				trace.Routing.Review = fmt.Sprintf("首轮联合检索，去重后 %d 款", len(pool))
+			}
+		}
+		failed := !slices.ContainsFunc(trace.Recall, func(r recallRoute) bool { return !r.Skipped && r.Message == "" })
+		trace.step("RRF 融合", fmt.Sprintf("按商品 ID 去重，得到 %d 款", len(pool)))
+		items = trace.filterProducts(query, pool, members)
 		for _, p := range items {
-			texts = append(texts, p.Name+" "+p.SKU+" "+p.Model+" "+strings.Join(p.Features, " "))
+			trace.Fusion[p.FusionRank-1].Eligible = true
 		}
-		scores, err := trace.similarities(ctx, texts)
-		if err != nil {
-			return stop(503, "BGE · /embed", "本地 BGE 检索服务暂不可用，请稍后重试。")
+		trace.Candidates = len(items)
+		trace.step("条件筛选", fmt.Sprintf("%d 款 → %d 款", len(pool), len(items)))
+		// Rank once, after all necessary graph and index results have been merged.
+		if len(items) > 0 && !(req.Adaptive && plan.graph && !plan.light && len(items) > 3) {
+			texts := []string{query}
+			for _, p := range items {
+				texts = append(texts, p.Name+" "+p.SKU+" "+p.Model+" "+strings.Join(p.Features, " "))
+			}
+			scores, err := trace.similarities(ctx, texts)
+			if err != nil {
+				return stop(503, "BGE · /embed", "本地 BGE 检索服务暂不可用，请稍后重试。")
+			}
+			items = trace.rankProducts(items, scores)
+			trace.step("相关性排序", fmt.Sprintf("%d 款候选，返回 %d 款", trace.Candidates, len(items)))
 		}
-		items = trace.rankProducts(items, scores)
-		trace.step("相关性排序", fmt.Sprintf("%d 款候选，返回 %d 款", trace.Candidates, len(items)))
+		if req.Adaptive && trace.Routing.Fallback == "" && !plan.light {
+			eligible := 0
+			if plan.graph || len(items) == 0 {
+				var check recommendationTrace
+				eligible = len(check.filterProducts(query, products, members))
+			}
+			extra, reason := plan.supplement(failed, len(items), eligible)
+			trace.Routing.recordCheck(plan, extra, failed, len(items), eligible)
+			if reason != "" {
+				trace.Routing.Fallback = reason
+				trace.Routing.Routes = append(trace.Routing.Routes, extra.sources()...)
+				trace.step("补充检索", reason+"，合并后重新筛选")
+				plan = extra
+				continue
+			}
+		}
+		if failed {
+			return stop(503, "融合排名", "没有可用的召回结果，请检查各路状态。")
+		}
+		break
 	}
 	trace.ServerMS = time.Since(start).Seconds() * 1000
 	return 200, recommendationAnswer{Version: req.Version, Trace: trace, Items: items}
